@@ -52,7 +52,6 @@ Before installation, confirm that:
 VAP is currently configured for ROCm profiling and uses:
 
 - `/dev/kfd`
-- `/dev/mem`
 - The `/dev/dri/renderD*` devices specified in the configuration, or `/dev/dri/` by default
 - `SYS_ADMIN`, `SYS_PTRACE`
 - `seccomp=unconfined`

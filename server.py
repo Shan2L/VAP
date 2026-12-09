@@ -37,7 +37,7 @@ from runtime_paths import (
     ensure_vap_home,
     resolve_under_vap_home,
 )
-from validation import validate_config_payload
+from validation import find_busy_gpus, validate_config_payload
 
 STATIC_DIR = APP_DIR / "public"
 DEFAULT_CONFIG_PATH = APP_DIR / "example-config.json"
@@ -315,6 +315,22 @@ def check_config_resources(payload: dict[str, Any]) -> dict[str, Any]:
                 required=True,
             )
         )
+    busy_gpus = find_busy_gpus([str(device) for device in devices])
+    checks.append(
+        {
+            "name": "GPU idle",
+            "ok": not busy_gpus,
+            "message": (
+                "GPUs already in use (VRAM used): "
+                + ", ".join(
+                    f"{node} {used / 2**30:.1f} GiB" for node, used in busy_gpus
+                )
+                if busy_gpus
+                else "Configured GPUs are idle"
+            ),
+            "path": "",
+        }
+    )
 
     mounts = container_cfg.get("mounts") or []
     if not isinstance(mounts, list):

@@ -14,7 +14,7 @@ This document is intended for personnel who deploy, operate, and maintain VAP. I
 
 VAP automates vLLM service deployment, benchmarking, Torch Profiler data collection, trace merging, and visualization with TensorBoard and Perfetto.
 
-The current recommendation is to deploy VAP as a **local operations tool for trusted users**, with the service listening on `127.0.0.1` and remote access provided through an SSH tunnel. Do not expose it directly to the public internet.
+The current recommendation is to deploy VAP as a **local operations tool for trusted users**. VAP listens on `0.0.0.0` by default; on untrusted networks start it with `--host 127.0.0.1` and provide remote access through an SSH tunnel. Do not expose it directly to the public internet.
 
 </div>
 
@@ -251,6 +251,7 @@ Before a run, VAP checks:
 - Port ranges and availability;
 - Consistency of deployment and benchmark hosts and ports;
 - The Docker image, model directories, devices, and mount paths;
+- That no other process holds more than 1 GiB of VRAM on the configured GPUs;
 - Tensor parallelism against the number of visible GPUs;
 - Shell-unsafe characters;
 - The fixed profiler directory;

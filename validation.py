@@ -11,6 +11,34 @@ SHELL_UNSAFE_PATTERN = re.compile(r"[\n\r;&|`$<>]")
 ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEFAULT_VISIBLE_DEVICE_COUNT = 8
 PERFETTO_PORT = 9001
+DRM_SYSFS_DIR = Path("/sys/class/drm")
+# An idle card reports well under 100 MiB of VRAM in use.
+GPU_BUSY_VRAM_BYTES = 1 << 30
+
+
+def gpu_render_nodes(devices: list[str] | None) -> list[str]:
+    nodes: list[str] = []
+    for device in devices or ["/dev/dri/"]:
+        path = Path(device)
+        if path == Path("/dev/dri"):
+            nodes.extend(sorted(p.name for p in DRM_SYSFS_DIR.glob("renderD*")))
+        elif path.parent == Path("/dev/dri"):
+            nodes.append(path.name)
+    return list(dict.fromkeys(nodes))
+
+
+def find_busy_gpus(devices: list[str] | None) -> list[tuple[str, int]]:
+    busy: list[tuple[str, int]] = []
+    for node in gpu_render_nodes(devices):
+        try:
+            used = int(
+                (DRM_SYSFS_DIR / node / "device" / "mem_info_vram_used").read_text()
+            )
+        except (OSError, ValueError):
+            continue
+        if used > GPU_BUSY_VRAM_BYTES:
+            busy.append((node, used))
+    return busy
 
 
 def validate_config_payload(payload: dict[str, Any]) -> dict[str, Any]:

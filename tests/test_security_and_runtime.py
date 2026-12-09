@@ -411,6 +411,47 @@ class RuntimeAndCliTests(unittest.TestCase):
             any("skip Perfetto visualization" in line for line in logs.output)
         )
 
+    def test_busy_gpus_are_detected_for_configured_nodes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            drm = Path(tmp)
+            for node, used in (("renderD128", 60 << 20), ("renderD129", 30 << 30)):
+                (drm / node / "device").mkdir(parents=True)
+                (drm / node / "device" / "mem_info_vram_used").write_text(
+                    f"{used}\n", encoding="utf-8"
+                )
+            with patch.object(validation, "DRM_SYSFS_DIR", drm):
+                self.assertEqual(validation.find_busy_gpus(["/dev/dri/renderD128"]), [])
+                self.assertEqual(
+                    validation.find_busy_gpus(None), [("renderD129", 30 << 30)]
+                )
+                self.assertEqual(
+                    validation.find_busy_gpus(["/dev/kfd", "/dev/dri/"]),
+                    [("renderD129", 30 << 30)],
+                )
+
+    def test_run_refuses_busy_gpus(self) -> None:
+        parsed = config.VAPConfig.model_validate(example_payload())
+        with patch.object(
+            main, "find_busy_gpus", return_value=[("renderD132", 8 << 30)]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "renderD132 8.0 GiB"):
+                main.check_gpus_idle(parsed)
+
+    def test_wait_for_vllm_fails_fast_when_container_exits(self) -> None:
+        container = Mock()
+        container.status = "exited"
+        with tempfile.TemporaryDirectory() as tmp:
+            deploy_log = Path(tmp) / "vllm_deploy.log"
+            deploy_log.write_text("loading\nHIP out of memory\n", encoding="utf-8")
+            with (
+                patch.object(main.requests, "get") as get,
+                self.assertRaisesRegex(RuntimeError, "HIP out of memory"),
+            ):
+                main.wait_for_vllm_ready(8080, container, str(deploy_log))
+
+        container.reload.assert_called_once()
+        get.assert_not_called()
+
     def test_profile_stop_runs_after_benchmark_failure(self) -> None:
         parsed = config.VAPConfig.model_validate(example_payload())
         start_response = Mock()

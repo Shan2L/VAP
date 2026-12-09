@@ -168,7 +168,7 @@ VAP currently keeps the existing profiling-compatible Docker behavior:
 - host networking;
 - `SYS_ADMIN` and `SYS_PTRACE` capabilities;
 - `seccomp=unconfined`;
-- ROCm device mounts, including `/dev/kfd` and `/dev/mem`.
+- ROCm device mounts (`/dev/kfd` and the configured `/dev/dri` nodes).
 
 The UI and CLI display a warning instead of blocking these settings. Run only trusted images, models, configs, and model repositories.
 

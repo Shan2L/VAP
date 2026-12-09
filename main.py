@@ -1,4 +1,5 @@
 import argparse
+import collections
 import glob
 import json
 import logging
@@ -25,7 +26,7 @@ from runtime_paths import (
     ensure_vap_home,
 )
 from trace_fusion import fuse_traces
-from validation import PERFETTO_PORT, validate_config_or_raise
+from validation import PERFETTO_PORT, find_busy_gpus, validate_config_or_raise
 
 logger = logging.getLogger("VAP")
 
@@ -94,11 +95,6 @@ def init_docker_client() -> docker.DockerClient:
     return client
 
 
-def is_machine_connected(node: str) -> bool:
-    logger.warning("Checking machine connection is not implemented yet.")
-    pass
-
-
 def is_port_available(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(1.0)
@@ -131,13 +127,36 @@ def check_port_availability(config: VAPConfig):
         )
 
 
-def check_remote_assets(node: str, asset_path: str) -> bool:
-    pass
-    logging.warning("Checking remote assets is not implemented yet.")
+def check_gpus_idle(config: VAPConfig) -> None:
+    busy = find_busy_gpus(config.container_cfg.devices)
+    if not busy:
+        logger.info("Configured GPUs are idle")
+        return
+    detail = ", ".join(f"{node} {used / 2**30:.1f} GiB" for node, used in busy)
+    logger.error("GPUs already in use (VRAM used): %s", detail)
+    raise RuntimeError(
+        f"GPUs already in use (VRAM used): {detail}; "
+        "select idle devices in container_cfg.devices"
+    )
+
+
+def read_log_tail(path: str | None, lines: int = 30) -> str:
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as log_file:
+            tail = collections.deque(log_file, maxlen=lines)
+    except OSError:
+        return ""
+    return f"\n--- tail of {path} ---\n" + "".join(tail)
 
 
 def wait_for_vllm_ready(
-    vllm_port: int, timeout_sec: float = 1800, poll_interval_sec: float = 5
+    vllm_port: int,
+    container: docker.models.containers.Container | None = None,
+    deploy_log: str | None = None,
+    timeout_sec: float = 1800,
+    poll_interval_sec: float = 5,
 ):
     """Wait until vLLM /health returns 200.
 
@@ -150,6 +169,13 @@ def wait_for_vllm_ready(
 
     while time.monotonic() < deadline:
         attempt += 1
+        if container is not None:
+            container.reload()
+            if container.status in ("exited", "dead"):
+                raise RuntimeError(
+                    f"vLLM container {container.status} before becoming ready"
+                    f"{read_log_tail(deploy_log)}"
+                )
         try:
             response = requests.get(url, timeout=5)
             if response.status_code == 200:
@@ -202,12 +228,8 @@ def deploy_vllm_server(
     safe_model_name = config.model_cfg.model_name.replace("/", "_")
     container_name = f"vap_{safe_model_name}_{date_str}"
 
-    rocm_devices = [
-        "/dev/kfd",
-        "/dev/mem",
-    ]
     devices = list(
-        dict.fromkeys(rocm_devices + (config.container_cfg.devices or ["/dev/dri/"]))
+        dict.fromkeys(["/dev/kfd"] + (config.container_cfg.devices or ["/dev/dri/"]))
     )
     os.makedirs(os.path.join(log_path, "vllm-profile"), exist_ok=True)
 
@@ -222,7 +244,6 @@ def deploy_vllm_server(
             Ulimit(name="memlock", soft=-1, hard=-1),
             Ulimit(name="nofile", soft=65535, hard=65535),
         ],
-        shm_size="128G",
         group_add=["video"],
         security_opt=["seccomp=unconfined"],
         mounts=mounts,
@@ -585,14 +606,20 @@ def run(args, log_dir: str):
         raise
     logger.info("Docker image %s is available", config.docker_image)
 
+    # 1.5. GPUs not occupied by other processes
+    check_gpus_idle(config)
+
     try:
         # 2. vllm server deployment
         container = deploy_vllm_server(
             config, log_path, docker_client, config.docker_image, date_str
         )
         register_signal_handler(container)
-        vllm_port = config.vllm_port
-        wait_for_vllm_ready(vllm_port)
+        wait_for_vllm_ready(
+            config.vllm_port,
+            container,
+            os.path.join(log_path, "vllm_deploy.log"),
+        )
 
         # 3. benchmark and profile
         bench_and_profile(config, container)

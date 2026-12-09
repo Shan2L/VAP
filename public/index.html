@@ -3607,6 +3607,17 @@
           },
         },
         {
+          title: "GPUs Are Idle",
+          detail: "Check that no other process holds VRAM on the configured GPUs",
+          run: async () => {
+            const data = await getResourceChecks();
+            assertResourcePayload(data);
+            const gpuChecks = (data.checks || []).filter((check) => check.name === "GPU idle");
+            assertChecksOk(gpuChecks);
+            return gpuChecks.map((check) => check.message).join("; ");
+          },
+        },
+        {
           title: "Environment Variables",
           detail: "Check whether env_vars keys and values are usable",
           run: () => {
