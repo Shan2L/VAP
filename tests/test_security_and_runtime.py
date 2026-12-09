@@ -457,7 +457,10 @@ class RuntimeAndCliTests(unittest.TestCase):
         start_response = Mock()
         stop_response = Mock()
         container = Mock()
-        container.exec_run.side_effect = RuntimeError("benchmark crashed")
+        container.exec_run.side_effect = [
+            (0, (b"ok", None)),
+            RuntimeError("benchmark crashed"),
+        ]
 
         with patch.object(
             main.requests, "post", side_effect=[start_response, stop_response]
@@ -468,6 +471,43 @@ class RuntimeAndCliTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
         start_response.raise_for_status.assert_called_once()
         stop_response.raise_for_status.assert_called_once()
+
+    def test_timed_benchmark_runs_before_profiler_with_other_seed(self) -> None:
+        payload = example_payload()
+        payload["vllm_bench_cfg"]["--seed"] = 7
+        parsed = config.VAPConfig.model_validate(payload)
+        events: list[str] = []
+        container = Mock()
+        container.exec_run.side_effect = lambda cmd, demux: (
+            events.append(cmd[-1]) or (0, (b"ok", None))
+        )
+
+        def post(url, timeout):
+            events.append(url.rsplit("/", 1)[-1])
+            return Mock()
+
+        with patch.object(main.requests, "post", side_effect=post):
+            main.bench_and_profile(parsed, container)
+
+        timed, start, profiled, stop = events
+        self.assertEqual((start, stop), ("start_profile", "stop_profile"))
+        self.assertIn("--save-detailed", timed)
+        self.assertIn("tee /app/VAP/log/vllm_bench.log", timed)
+        self.assertIn("--seed 7", timed)
+        self.assertIn("--seed 8", profiled)
+        self.assertNotIn("--save-result", profiled)
+        self.assertIn("tee /app/VAP/log/vllm_bench_profile.log", profiled)
+
+    def test_timed_benchmark_failure_skips_profiler(self) -> None:
+        parsed = config.VAPConfig.model_validate(example_payload())
+        container = Mock()
+        container.exec_run.return_value = (1, (b"", b"bad args"))
+
+        with patch.object(main.requests, "post") as post:
+            with self.assertRaisesRegex(RuntimeError, "exit code 1"):
+                main.bench_and_profile(parsed, container)
+
+        post.assert_not_called()
 
     def test_cli_run_supplies_visualization_host(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,11 +15,10 @@ A complete run performs the following steps in order:
 1. Validate the configuration, ports, model directories, Docker image, devices, and mounts.
 2. Start the vLLM Docker container using the host network.
 3. Wait for the vLLM `/health` endpoint to become ready.
-4. Call `/start_profile` to start the profiler.
-5. Run `vllm bench serve` in the container.
-6. Call `/stop_profile` to stop the profiler.
-7. Stop and remove the vLLM container for this run.
-8. Merge multi-rank JSON traces, then start TensorBoard and the Perfetto Trace Processor.
+4. Run `vllm bench serve` with the profiler off. Its results (`vllm_bench.log`, `vllm_bench.json`) are the reported metrics.
+5. Call `/start_profile`, run the same benchmark again with `--seed` + 1 so it does not reuse the first run's prefix cache, then call `/stop_profile`. Exporting the trace pauses the engine, so this run's metrics are not representative.
+6. Stop and remove the vLLM container for this run.
+7. Merge multi-rank JSON traces, then start TensorBoard and the Perfetto Trace Processor.
 
 ```mermaid
 flowchart TD
@@ -27,9 +26,10 @@ flowchart TD
     Validate -->|"Needs changes"| Configure
     Validate -->|"Ready"| Deploy["Start vLLM container"]
     Deploy --> Health["Wait for health endpoint"]
-    Health --> Profile["Start Torch Profiler"]
-    Profile --> Benchmark["Run benchmark"]
-    Benchmark --> StopProfile["Stop profiler and container"]
+    Health --> Benchmark["Run timed benchmark (profiler off)"]
+    Benchmark --> Profile["Start Torch Profiler"]
+    Profile --> ProfileRun["Run benchmark again (seed + 1)"]
+    ProfileRun --> StopProfile["Stop profiler and container"]
     StopProfile --> Artifacts["Save logs and trace artifacts"]
     Artifacts --> Inspect["Inspect in TensorBoard or Perfetto"]
 ```
@@ -412,7 +412,7 @@ The UI displays:
 
 - `vap_log.txt`: Main VAP workflow log.
 - `vllm_deploy.log`: vLLM service startup log.
-- `vllm_bench.log`: Benchmark log.
+- `vllm_bench.log`: Benchmark log of the timed run (profiler off).
 
 Each log panel supports a separate download.
 
@@ -502,6 +502,8 @@ config.json
 vap_log.txt
 vllm_deploy.log
 vllm_bench.log
+vllm_bench.json
+vllm_bench_profile.log
 visualization_pids.json
 vllm-profile/
 ```

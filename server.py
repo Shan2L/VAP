@@ -539,7 +539,12 @@ def get_run_state_snapshot() -> dict[str, Any]:
 
 
 def read_current_log_file(file_name: str) -> dict[str, Any]:
-    allowed_names = {"vap_log.txt", "vllm_deploy.log", "vllm_bench.log"}
+    allowed_names = {
+        "vap_log.txt",
+        "vllm_deploy.log",
+        "vllm_bench.log",
+        "vllm_bench_profile.log",
+    }
     if file_name not in allowed_names:
         raise ValueError("Unsupported log file")
 

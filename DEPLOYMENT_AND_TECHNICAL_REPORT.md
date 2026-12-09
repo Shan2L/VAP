@@ -464,7 +464,9 @@ Common files:
 - `config.json`: A copy of the configuration for this run;
 - `vap_log.txt`: VAP workflow log;
 - `vllm_deploy.log`: vLLM startup log;
-- `vllm_bench.log`: Benchmark log;
+- `vllm_bench.log`: Benchmark log of the timed run (profiler off);
+- `vllm_bench.json`: Per-request results of the timed run;
+- `vllm_bench_profile.log`: Benchmark log of the profiled run (seed + 1; its metrics are not representative);
 - `vllm-profile/`: Raw profiler data;
 - `*-merged_trace.json.gz`: Merged multi-rank trace output;
 - `visualization_pids.json`: Visualization process IDs.

@@ -257,18 +257,63 @@ def deploy_vllm_server(
     return container
 
 
+def profile_bench_seed(bench_cfg: dict) -> int:
+    # A different seed keeps the profiled run from reusing the timed run's prefix cache.
+    return int(bench_cfg.get("--seed") or 0) + 1
+
+
+def timed_bench_args(config: VAPConfig) -> list[str]:
+    args = dict(config.vllm_bench_cfg)
+    args.setdefault("--save-result", None)
+    args.setdefault("--save-detailed", None)
+    args.setdefault("--result-dir", "/app/VAP/log")
+    args.setdefault("--result-filename", "vllm_bench.json")
+    return config.build_cli_args(args)
+
+
+def profile_bench_args(config: VAPConfig) -> list[str]:
+    result_flags = {
+        "--save-result",
+        "--save-detailed",
+        "--result-dir",
+        "--result-filename",
+    }
+    args = {k: v for k, v in config.vllm_bench_cfg.items() if k not in result_flags}
+    args["--seed"] = profile_bench_seed(config.vllm_bench_cfg)
+    return config.build_cli_args(args)
+
+
+def run_bench(
+    container: docker.models.containers.Container, args: list[str], log_name: str
+) -> None:
+    cmd = (
+        f"{shlex.join(['vllm', 'bench', 'serve', *args])} "
+        f"2>&1 | tee /app/VAP/log/{log_name}; exit ${{PIPESTATUS[0]}}"
+    )
+    logger.debug("Benchmark command: %s", cmd)
+    exit_code, output = container.exec_run(["/bin/bash", "-c", cmd], demux=True)
+    stdout, stderr = output
+    if exit_code != 0:
+        msg = (stderr or stdout or b"").decode(errors="replace")
+        logger.error("Benchmark failed (exit %s): %s", exit_code, msg)
+        raise RuntimeError(f"vllm bench failed with exit code {exit_code}")
+
+
 def bench_and_profile(
     config: VAPConfig,
     container: docker.models.containers.Container,
 ) -> None:
+    """Time the workload without the profiler, then profile a second run.
+
+    Stopping the torch profiler pauses the engine while it exports the trace
+    (seconds with CUDA graphs, minutes in eager mode), so metrics measured
+    during a profiled run are not trustworthy.
+    """
     if container is None:
         raise ValueError("container is required to run vllm bench inside docker")
 
-    bench_cmd_str = (
-        f"{shlex.join(['vllm', 'bench', 'serve', *config.vllm_bench_args()])} "
-        "2>&1 | tee /app/VAP/log/vllm_bench.log"
-    )
-    logger.debug("Benchmark and profile command: %s", bench_cmd_str)
+    run_bench(container, timed_bench_args(config), "vllm_bench.log")
+    logger.info("Timed benchmark finished (profiler off)")
 
     start_profile_url = f"http://{config.vllm_host}:{config.vllm_port}/start_profile"
     stop_profile_url = f"http://{config.vllm_host}:{config.vllm_port}/stop_profile"
@@ -278,10 +323,7 @@ def bench_and_profile(
         start_response = requests.post(start_profile_url, timeout=10)
         start_response.raise_for_status()
         profile_started = True
-        exit_code, output = container.exec_run(
-            ["/bin/bash", "-c", bench_cmd_str],
-            demux=True,
-        )
+        run_bench(container, profile_bench_args(config), "vllm_bench_profile.log")
     finally:
         if profile_started:
             try:
@@ -289,12 +331,7 @@ def bench_and_profile(
                 stop_response.raise_for_status()
             except requests.exceptions.RequestException as exc:
                 logger.warning("Failed to stop vLLM profiler cleanly: %s", exc)
-    stdout, stderr = output
-    if exit_code != 0:
-        msg = (stderr or stdout or b"").decode(errors="replace")
-        logger.error("Benchmark failed (exit %s): %s", exit_code, msg)
-        raise RuntimeError(f"vllm bench failed with exit code {exit_code}")
-    logger.info("Benchmark finished successfully")
+    logger.info("Profiled benchmark finished")
 
 
 def terminate_process(process: subprocess.Popen | None, timeout_sec: float = 5.0):
