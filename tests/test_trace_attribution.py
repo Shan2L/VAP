@@ -408,7 +408,10 @@ class TraceAttributionTests(unittest.TestCase):
 
     def test_steady_decode_steps_are_all_kept(self) -> None:
         result = self.analyze_traces(
-            [rank_trace(0, step_kernels(), steps=6), rank_trace(1, step_kernels(), steps=6)]
+            [
+                rank_trace(0, step_kernels(), steps=6),
+                rank_trace(1, step_kernels(), steps=6),
+            ]
         )
         self.assertEqual(result["quality"]["outlier_steps"], [])
         self.assertEqual(result["phases"]["decode"]["steps"], 5)
@@ -416,7 +419,10 @@ class TraceAttributionTests(unittest.TestCase):
     def test_reads_the_timed_and_the_profiled_benchmark(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
-            for name, speed in (("vllm_bench.log", 627.95), ("vllm_bench_profile.log", 574.75)):
+            for name, speed in (
+                ("vllm_bench.log", 627.95),
+                ("vllm_bench_profile.log", 574.75),
+            ):
                 (run / name).write_text(
                     f"Output token throughput (tok/s):         {speed}\n"
                     "Mean TPOT (ms):                          92.18\n",
@@ -447,11 +453,15 @@ class TraceAttributionTests(unittest.TestCase):
         )
         findings = compare_findings(compare(base, target))
         self.assertEqual(findings[0]["kind"], "speed")
-        self.assertIn("627.95 vs A (TP4) 590.50 output tok/s, +6.3%", findings[0]["text"])
+        self.assertIn(
+            "627.95 vs A (TP4) 590.50 output tok/s, +6.3%", findings[0]["text"]
+        )
         warnings = [item for item in findings if item["severity"] == "warning"]
         # Only B's profiler slowdown (8.5%) is over the 5% tolerance.
         self.assertEqual(len(warnings), 1)
-        self.assertIn("In B the profiled benchmark ran 8.5% slower", warnings[0]["text"])
+        self.assertIn(
+            "In B the profiled benchmark ran 8.5% slower", warnings[0]["text"]
+        )
         headline = next(item for item in findings if item["kind"] == "headline")
         self.assertIn("in the profiled trace", headline["text"])
         self.assertNotIn("B is slower", headline["text"])
@@ -554,9 +564,7 @@ class TraceAttributionTests(unittest.TestCase):
             (30.0, 60.0, "kernel_unified_attention_2d", 1, None),
             (90.0, 190.0, "ncclDevKernel_Generic_4", 3, "broadcast"),
         ]
-        result = self.analyze_pp(
-            [pp_trace(0, 0, 5, spilling), pp_trace(1, 1, 5)]
-        )
+        result = self.analyze_pp([pp_trace(0, 0, 5, spilling), pp_trace(1, 1, 5)])
         stage0 = result["phases"]["decode"]["per_rank"][STEP_KEY]["0"]
         # Four complete steps. The first has nothing to carry and idles 60-90
         # us. In the others 60-88 us is a bubble, 88-90 us the transfer tail

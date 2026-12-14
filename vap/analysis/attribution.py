@@ -865,9 +865,7 @@ def _token_timeline(
         waits = match_collectives(group, ranks, engine)[0]
         for rank, step in zip(ranks, group):
             intervals[rank.rank].extend(
-                step_intervals(
-                    step, waits, pp_floor, spilled[rank.rank][id(step)]
-                )
+                step_intervals(step, waits, pp_floor, spilled[rank.rank][id(step)])
             )
     return {
         "window_us": round(high - low, 1),
@@ -2006,7 +2004,10 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
         tpot_a, tpot_b = a["bench"].get("tpot_ms_mean"), b["bench"].get("tpot_ms_mean")
         if tpot_a and tpot_b:
             text += f"; mean TPOT {tpot_b:.2f} vs {tpot_a:.2f} ms"
-        add("speed", text + ". This is the speed verdict; the trace numbers below explain it.")
+        add(
+            "speed",
+            text + ". This is the speed verdict; the trace numbers below explain it.",
+        )
     for header, label in ((a, "A"), (b, "B")):
         distortion = _profiler_text(header, f"In {label} ")
         if distortion:
@@ -2279,9 +2280,7 @@ _BENCH_FIELDS = {
 
 def bench_metrics(run_dir: Path, name: str = "vllm_bench.log") -> dict[str, float]:
     try:
-        text = (run_dir / name).read_text(encoding="utf-8", errors="replace")[
-            -200_000:
-        ]
+        text = (run_dir / name).read_text(encoding="utf-8", errors="replace")[-200_000:]
     except OSError:
         return {}
     metrics = {}
