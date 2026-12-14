@@ -5,7 +5,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from vap.analysis import report as reports
 from vap.analysis.attribution import (
     CATEGORIES,
     STEP_KEY,
@@ -17,13 +19,16 @@ from vap.analysis.attribution import (
     compare,
     compare_findings,
     find_trace_files,
+    paired_throughput,
     pp_partition,
     profiler_slowdown,
+    read_rank_trace,
     render_compare_markdown,
     run_model_info,
     select_trace_files,
     step_phase,
     steps_per_round,
+    timed_findings,
     timeline_spans,
     work_model,
     write_analysis,
@@ -255,6 +260,44 @@ class TraceAttributionTests(unittest.TestCase):
                 values[category], expected.get(category, 0.0), places=6, msg=category
             )
 
+    def test_streaming_trace_reads_metadata_after_events(self) -> None:
+        data = rank_trace(1, step_kernels())
+        data["distributedInfo"] = {"rank": 1, "world_size": 2}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("vap.postprocess.json_trace.STREAM_CHUNK_SIZE", 17),
+        ):
+            path = Path(tmp) / "worker.json"
+            path.write_text(json.dumps(data))
+            rank = read_rank_trace(path, 0)
+            self.assertEqual(
+                (rank.rank, rank.world_size, rank.base_ns),
+                (1, 2, data["baseTimeNanoseconds"]),
+            )
+            self.assertEqual(len(rank.steps), 3)
+            path.write_text(json.dumps(data)[:-1])
+            with self.assertRaises(ValueError):
+                read_rank_trace(path, 0)
+
+    def test_inferred_topology_checks_declared_world_size(self) -> None:
+        trace = rank_trace(0, step_kernels())
+        trace["distributedInfo"] = {"rank": 0, "world_size": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = write_traces(Path(tmp), [trace])
+            with self.assertRaisesRegex(ValueError, "world_size"):
+                analyze(paths, Layout(num_layers=1))
+
+    def test_configured_dp_supports_complete_global_rank_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = write_traces(
+                Path(tmp), [rank_trace(rank, step_kernels()) for rank in range(4)]
+            )
+            result = analyze(paths, Layout(num_layers=1), Topology(tp=2, dp=2))
+            self.assertEqual(result["meta"]["replicas"], 2)
+            self.assertEqual(result["meta"]["gpus"], 4)
+            with self.assertRaisesRegex(ValueError, "Incomplete or duplicate"):
+                analyze(paths[:-1], Layout(num_layers=1), Topology(tp=2, dp=2))
+
     def test_classifies_rocm_kernel_names(self) -> None:
         self.assertEqual(
             classify_kernel(
@@ -402,6 +445,15 @@ class TraceAttributionTests(unittest.TestCase):
         )
         self.assertEqual(decode["steps"], 4)
         self.assertEqual(decode["step_us_series"], [120.0] * 4)
+        self.assertEqual(decode["raw_step_us_series"], [120, 1120, 120, 120, 120])
+        summary = result["quality"]["decode_summary"]
+        self.assertEqual(summary["excluded_indices"], [1])
+        self.assertEqual(summary["all_mean_us"], 320)
+        self.assertEqual(summary["filtered_mean_us"], 120)
+        self.assertIn(
+            "0.32 ms / 0.12 ms / 0.12 ms",
+            render_compare_markdown(compare(result, result)),
+        )
         self.assertAlmostEqual(sum(decode["mean"][STEP_KEY].values()), 120.0)
         texts = [item["text"] for item in analysis_findings(result)]
         self.assertTrue(any("One decode step took 1.12 ms" in text for text in texts))
@@ -439,16 +491,109 @@ class TraceAttributionTests(unittest.TestCase):
         )
         self.assertIsNone(profiler_slowdown({"bench": info["bench"]}))
 
+    def test_compare_log_provenance_and_extra_options(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            config = {
+                "model_cfg": {"model_name": "test"},
+                "vllm_bench_cfg": {"--dataset-name": "custom", "--num-prompts": 32},
+                "vllm_deploy_cfg": {},
+            }
+
+            def sample(speed):
+                (folder / "config.json").write_text(json.dumps(config))
+                (folder / "vllm_bench.log").write_text(
+                    f"Successful requests: 32\nOutput token throughput (tok/s): {speed}\n"
+                )
+                return run_model_info(folder)
+
+            def describe():
+                return " ".join(
+                    item["text"]
+                    for item in timed_findings({"a": base, "b": sample(130)})
+                )
+
+            base = sample(100)
+            self.assertNotIn("profiler off", describe())
+            self.assertNotIn("+30.0%", describe())
+            (folder / "vllm_bench_profile.log").write_text(
+                "Output token throughput (tok/s): 110\n"
+            )
+            base = sample(100)
+            self.assertEqual(base["measurement_id"], sample(100)["measurement_id"])
+            self.assertIn("+30.0%", describe())
+            for key, value in (
+                ("--burstiness", 0.1),
+                ("--random-prefix-len", 512),
+                ("--new-option", None),
+            ):
+                config["vllm_bench_cfg"][key] = value
+                self.assertIn(key, describe())
+                self.assertNotIn("+30.0%", describe())
+                del config["vllm_bench_cfg"][key]
+            config["vllm_deploy_cfg"]["--enforce-eager"] = None
+            self.assertIn("--enforce-eager", describe())
+            config["vllm_deploy_cfg"]["--kv-cache-dtype"] = "fp8"
+            self.assertNotIn("+30.0%", describe())
+            config["vllm_bench_cfg"]["--profile"] = None
+            self.assertEqual(sample(130)["timing_source"], "profiled")
+            self.assertIsNone(profiler_slowdown(sample(130)))
+            self.assertNotIn("profiler off", describe())
+
+    def test_paired_throughput_requires_independent_comparable_runs(self) -> None:
+        def header(name, speed):
+            return {
+                "run": name,
+                "measurement_id": name,
+                "timing_source": "profiler_off",
+                "model": "test",
+                "concurrency": 32,
+                "workload": {"--num-prompts": 32, "--dataset-name": "custom"},
+                "bench": {"requests": 32, "output_tok_s": speed},
+            }
+
+        pairs = [
+            (header(f"a{index}", 100), header(f"b{index}", 110 + index))
+            for index in range(6)
+        ]
+        self.assertIsNone(paired_throughput(pairs[:5])["ci95"])
+        self.assertEqual(paired_throughput(pairs)["ci95"], [1.1, 1.15])
+        self.assertAlmostEqual(paired_throughput(pairs)["median"], 1.125)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            paired_throughput(pairs + pairs)
+        with self.assertRaisesRegex(ValueError, "fingerprint"):
+            paired_throughput(
+                [
+                    pairs[0],
+                    tuple(dict(item, run=item["run"] + "-copy") for item in pairs[0]),
+                ]
+            )
+        pairs[-1][0]["model"] = "other"
+        with self.assertRaisesRegex(ValueError, "Incomparable"):
+            paired_throughput(pairs)
+
     def test_comparison_takes_speed_from_the_timed_benchmark(self) -> None:
         # The trace says B is slower; the timed benchmark says it is faster.
         base = scaling_run(4, {"gemm": 80})
         target = scaling_run(4, {"gemm": 160})
+        for run in (base, target):
+            run["meta"].update(
+                model="test",
+                timing_source="profiler_off",
+                concurrency=64,
+                workload={
+                    "--num-prompts": 256,
+                    "--dataset-name": "random",
+                    "--random-input-len": 2048,
+                    "--random-output-len": 1024,
+                },
+            )
         base["meta"].update(
-            bench={"output_tok_s": 590.50, "tpot_ms_mean": 95.89},
+            bench={"output_tok_s": 590.50, "tpot_ms_mean": 95.89, "requests": 256},
             bench_profiled={"output_tok_s": 592.24},
         )
         target["meta"].update(
-            bench={"output_tok_s": 627.95, "tpot_ms_mean": 92.18},
+            bench={"output_tok_s": 627.95, "tpot_ms_mean": 92.18, "requests": 256},
             bench_profiled={"output_tok_s": 574.75},
         )
         findings = compare_findings(compare(base, target))
@@ -467,6 +612,25 @@ class TraceAttributionTests(unittest.TestCase):
         self.assertNotIn("B is slower", headline["text"])
         report = render_compare_markdown(compare(base, target))
         self.assertIn("| Profiler slowdown | -0.3% | 8.5% |", report)
+        for language in ("en", "zh"):
+            conclusion = reports.measured_conclusion(compare(base, target), language)
+            self.assertIn("+6.3%", conclusion)
+            self.assertIn("8.5%", conclusion)
+            self.assertNotIn("100.0%", conclusion)
+        for section, key, value in (
+            (None, "model", "other"),
+            (None, "concurrency", 32),
+            ("workload", "--random-input-len", 512),
+            ("bench", "requests", 250),
+        ):
+            with self.subTest(key=key):
+                fields = target["meta"][section] if section else target["meta"]
+                previous = fields[key]
+                fields[key] = value
+                changed = compare_findings(compare(base, target))
+                self.assertEqual(changed[0]["kind"], "comparability")
+                self.assertNotIn("+6.3%", changed[1]["text"])
+                fields[key] = previous
 
     def test_markdown_report_has_findings_quality_and_every_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -532,6 +696,7 @@ class TraceAttributionTests(unittest.TestCase):
         result["meta"]["concurrency"] = 32
         decode = result["phases"]["decode"]
         self.assertEqual(steps_per_round(result, "decode"), 2.0)
+        self.assertEqual(decode["token_timeline"]["steps"], 1)
         self.assertEqual([stage["ranks"] for stage in decode["stages"]], [[0], [1]])
         stage0 = decode["per_rank"][STEP_KEY]["0"]
         stage1 = decode["per_rank"][STEP_KEY]["1"]
@@ -545,7 +710,27 @@ class TraceAttributionTests(unittest.TestCase):
         for values in (stage0, stage1):
             self.assertAlmostEqual(sum(values.values()), 100.0)
         texts = [item["text"] for item in analysis_findings(result)]
-        self.assertTrue(any("stage 1 is the bottleneck" in text for text in texts))
+        self.assertTrue(
+            any("stage 1 has the highest busy time" in text for text in texts)
+        )
+
+    def test_mismatched_collective_signatures_stay_unmatched(self) -> None:
+        for op, count in (("broadcast", 128), ("all_reduce", 256)):
+            traces = [rank_trace(rank, step_kernels()) for rank in range(2)]
+            for rank, trace in enumerate(traces):
+                for event in trace["traceEvents"]:
+                    if event["cat"] == "kernel" and event["name"].startswith("nccl"):
+                        event["args"].update(
+                            {
+                                "Collective name": op if rank else "all_reduce",
+                                "In msg nelems": count if rank else 128,
+                            }
+                        )
+            result = self.analyze_traces(traces)
+            self.assertGreater(result["quality"]["comm_count_mismatch_rank_steps"], 0)
+            self.assertGreater(
+                result["phases"]["decode"]["mean"][STEP_KEY]["comm_unmatched"], 0
+            )
 
     def analyze_pp(self, traces) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
@@ -581,6 +766,16 @@ class TraceAttributionTests(unittest.TestCase):
         )
         # Three carried kernels cover 100-190 us of their step.
         self.assertAlmostEqual(result["quality"]["pp_wait_carried_us"], 270.0)
+
+    def test_pp_baselines_do_not_mix_payload_sizes(self) -> None:
+        traces = [pp_trace(0, 0), pp_trace(1, 1)]
+        for trace in traces:
+            for event in trace["traceEvents"]:
+                args = event.get("args", {})
+                if args.get("Collective name") == "broadcast":
+                    args["In msg nelems"] = 128 if event["dur"] > 10 else 16
+        result = self.analyze_pp(traces)
+        self.assertEqual(result["phases"]["decode"]["mean"][STEP_KEY]["bubble"], 0)
 
     def test_pipeline_wait_inside_its_own_step_carries_nothing(self) -> None:
         result = self.analyze_pp([pp_trace(0, 0), pp_trace(1, 1)])

@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from docker.errors import NotFound
+
 from vap.runners import ContainerSpec, DockerRunner, DockerTarget, MountSpec
 from vap.runners.assistants.files import FileAssistant
 from vap.runners.assistants.network import NetworkAssistant
@@ -400,6 +402,51 @@ class DockerRunnerTests(unittest.TestCase):
         container.remove.assert_called_once_with(force=True)
         client.close.assert_called_once()
         self.assertFalse(runner.is_started)
+
+    def test_cleanup_retries_and_accepts_an_already_removed_container(self) -> None:
+        client = Mock()
+        container = Mock(id="gone")
+        client.containers.run.return_value = container
+        runner = DockerRunner(client=client, auto_network_refresh=False)
+        runner.start(ContainerSpec(image="example/image:tag", name="vap-test"))
+        container.remove.side_effect = [RuntimeError("no exit event"), NotFound("gone")]
+        with self.assertLogs("VAP", level="WARNING"):
+            self.assertTrue(runner.cleanup())
+        self.assertEqual(container.remove.call_count, 2)
+        self.assertFalse(runner.is_started)
+        client.close.assert_called_once()
+
+    def test_failed_removal_survives_restart_without_touching_other_runners(
+        self,
+    ) -> None:
+        labels = {
+            VAP_MANAGED_LABEL: "true",
+            VAP_KIND_LABEL: "runner",
+            VAP_RUN_LABEL: "run",
+        }
+        failed = Mock(id="failed-id", status="running", labels=labels)
+        active = Mock(id="active-id", status="running", labels=labels)
+        client = Mock()
+        client.containers.run.return_value = failed
+        client.containers.list.return_value = [failed, active]
+        runner = DockerRunner(client=client, auto_network_refresh=False)
+        runner.start(ContainerSpec(image="example/image:tag", name="vap-test"))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("vap.runners.docker.VAP_TMP_DIR", Path(tmp)),
+            patch("vap.runners.docker.create_docker_client", return_value=client),
+        ):
+            failed.remove.side_effect = RuntimeError("no exit event")
+            with self.assertLogs("VAP", level="ERROR"):
+                self.assertFalse(runner.cleanup())
+            self.assertIs(runner.container, failed)
+            failed.remove.reset_mock(side_effect=True)
+            sweep_vap_containers(DockerTarget(hostname="another-node"))
+            failed.remove.assert_not_called()
+            sweep_vap_containers(DockerTarget())
+            sweep_vap_containers(DockerTarget())
+            failed.remove.assert_called_once_with(force=True)
+            active.remove.assert_not_called()
 
     def test_sweep_vap_containers_removes_only_managed_labels(self) -> None:
         leftover = Mock()

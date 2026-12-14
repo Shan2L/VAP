@@ -86,41 +86,8 @@ def get_run_state_snapshot() -> dict[str, Any]:
         }
 
 
-def discover_run_dir(existing_dirs: set[str], started_at: float) -> Path | None:
-    if not settings.LOGS_DIR.is_dir():
-        return None
-    candidates = []
-    for path in settings.LOGS_DIR.iterdir():
-        if not path.is_dir() or path.name in existing_dirs:
-            continue
-        try:
-            if path.stat().st_mtime >= started_at - 1:
-                candidates.append(path)
-        except OSError:
-            continue
-    if not candidates:
-        return None
-    return max(candidates, key=lambda path: path.stat().st_mtime).resolve()
-
-
-def monitor_run_process(
-    process: subprocess.Popen[str], existing_dirs: set[str], started_at: float
-) -> None:
+def monitor_run_process(process: subprocess.Popen[str]) -> None:
     while True:
-        with settings.RUN_LOCK:
-            if (
-                settings.RUN_STATE["process"] is process
-                and settings.RUN_STATE["run_dir"] is None
-            ):
-                discovered = discover_run_dir(existing_dirs, started_at)
-                if discovered is not None:
-                    settings.RUN_STATE["run_dir"] = discovered
-                    try:
-                        persist_active_run_locked()
-                    except OSError as exc:
-                        settings.RUN_STATE[
-                            "output"
-                        ] += f"\n--- Failed to update active-run record: {exc} ---\n"
         line = process.stdout.readline() if process.stdout else ""
         if line:
             with settings.RUN_LOCK:
@@ -140,8 +107,6 @@ def monitor_run_process(
             return
         if remaining:
             settings.RUN_STATE["output"] += remaining
-        if settings.RUN_STATE["run_dir"] is None:
-            settings.RUN_STATE["run_dir"] = discover_run_dir(existing_dirs, started_at)
         settings.RUN_STATE["running"] = False
         settings.RUN_STATE["exit_code"] = exit_code
         settings.RUN_STATE["ended_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -246,12 +211,12 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
                 "The previous TensorBoard process did not stop in time. Try again later."
             )
 
+    from vap.main import new_web_run_name
     from vap.server.artifacts import resolve_config_path
 
     run_config_path = (config_path or resolve_config_path(None)).resolve()
     settings.LOGS_DIR.mkdir(exist_ok=True)
-    existing_dirs = {path.name for path in settings.LOGS_DIR.iterdir() if path.is_dir()}
-    started_at = time.time()
+    run_name = new_web_run_name(str(run_config_path))
     with settings.RUN_LOCK:
         process = settings.RUN_STATE["process"]
         if settings.RUN_STATE["running"]:
@@ -266,7 +231,7 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
                 "exit_code": None,
                 "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "ended_at": None,
-                "run_dir": None,
+                "run_dir": settings.LOGS_DIR / run_name,
                 "config_path": run_config_path,
                 "output": "--- VAP is starting ---\n",
                 "stop_requested": False,
@@ -281,6 +246,8 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
                 "run",
                 "--config",
                 str(run_config_path),
+                "--web-run-name",
+                run_name,
                 "--visualization-host",
                 settings.SERVER_BIND_HOST,
             ],
@@ -336,7 +303,7 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
         raise
     thread = threading.Thread(
         target=monitor_run_process,
-        args=(process, existing_dirs, started_at),
+        args=(process,),
         daemon=True,
     )
     thread.start()

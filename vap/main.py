@@ -2,8 +2,10 @@ import argparse
 import json
 import logging
 import os
+import re
 import shutil
 import signal
+import uuid
 from datetime import datetime
 
 from vap.pipelines.torch_profiling_pipeline import TorchProfilingPipeline
@@ -81,11 +83,29 @@ def run_dir_name(date_str: str, config_path: str) -> str:
     return f"{date_str}_{suffix}" if suffix else date_str
 
 
+def new_web_run_name(config_path: str) -> str:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return run_dir_name(f"{stamp}_{uuid.uuid4().hex[:8]}", config_path)
+
+
 def run(args, log_dir: str):
-    date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = os.path.join(log_dir, run_dir_name(date_str, args.config))
-    os.makedirs(log_path, mode=0o700, exist_ok=True)
-    os.chmod(log_path, 0o700)
+    assigned = getattr(args, "web_run_name", None)
+    if assigned is not None:
+        match = re.fullmatch(r"(\d{8}_\d{6}_[a-f0-9]{8})(?:_[^/]+)?", assigned)
+        if not match:
+            raise ValueError("Invalid Web run name")
+        date_str = match.group(1)
+    else:
+        date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_path = os.path.join(log_dir, assigned or run_dir_name(date_str, args.config))
+    try:
+        os.makedirs(log_path, mode=0o700)
+    except FileExistsError:
+        if assigned is not None:
+            raise
+        date_str = f"{date_str}_{uuid.uuid4().hex[:8]}"
+        log_path = os.path.join(log_dir, run_dir_name(date_str, args.config))
+        os.makedirs(log_path, mode=0o700)
     run_config_copy = os.path.join(log_path, "config.json")
     shutil.copy2(args.config, run_config_copy)
     os.chmod(run_config_copy, 0o600)
@@ -93,7 +113,7 @@ def run(args, log_dir: str):
     run_logger = setup_logging(
         log_path, debug=True if os.getenv("VAP_DEBUG") == "1" else False
     )
-    config = load_config(args.config)
+    config = load_config(run_config_copy)
     run_logger.info("VAP started")
 
     pipeline = TorchProfilingPipeline(
@@ -143,6 +163,7 @@ def main(argv: list[str] | None = None) -> None:
         "--config", type=str, default=str(ASSET_DIR / "example-config.json")
     )
     run_parser.add_argument("--visualization-host", default="127.0.0.1")
+    run_parser.add_argument("--web-run-name", help=argparse.SUPPRESS)
     args = argparser.parse_args(argv)
 
     log_dir = str(VAP_LOGS_DIR)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shlex
@@ -19,6 +20,7 @@ from vap.runners.assistants.process import (
 )
 from vap.runners.base import ContainerSpec, DockerTarget
 from vap.runners.ssh_identity import resolve_ssh_identity
+from vap.runtime_paths import VAP_TMP_DIR
 
 logger = logging.getLogger("VAP")
 
@@ -129,7 +131,44 @@ def _container_name(container: Any) -> str:
     return str(getattr(container, "name", "") or "").lstrip("/")
 
 
-def orphaned_vap_containers(containers: list[Any]) -> list[Any]:
+def _removal_marker(target: DockerTarget, container: Any) -> Path:
+    identity = f"{target.label}\0{container.id}".encode()
+    return VAP_TMP_DIR / "pending-removals" / hashlib.sha256(identity).hexdigest()
+
+
+def _remove_container(target: DockerTarget, container: Any) -> bool:
+    marker = _removal_marker(target, container)
+    for attempt in range(2):
+        try:
+            container.remove(force=True)
+            break
+        except docker.errors.NotFound:
+            break
+        except Exception as exc:
+            if not attempt:
+                logger.warning(
+                    "Retrying removal of %s on %s: %s", container.id, target.label, exc
+                )
+                continue
+            logger.error(
+                "Could not remove %s on %s: %s", container.id, target.label, exc
+            )
+            try:
+                marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                marker.touch(mode=0o600)
+            except OSError as error:
+                logger.error("Could not record pending removal: %s", error)
+            return False
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not clear pending removal: %s", exc)
+    return True
+
+
+def orphaned_vap_containers(
+    containers: list[Any], target: DockerTarget | None = None
+) -> list[Any]:
     """Return managed containers not protected by an active runner run."""
     managed = [
         container
@@ -147,8 +186,11 @@ def orphaned_vap_containers(containers: list[Any]) -> list[Any]:
         labels = getattr(container, "labels", {}) or {}
         running = getattr(container, "status", None) in _RUNNING_CONTAINER_STATUSES
         run_id = str(labels.get(VAP_RUN_LABEL))
-        if running and (
-            labels.get(VAP_KIND_LABEL) == "runner" or run_id in active_run_ids
+        pending = target is not None and _removal_marker(target, container).is_file()
+        if (
+            running
+            and not pending
+            and (labels.get(VAP_KIND_LABEL) == "runner" or run_id in active_run_ids)
         ):
             continue
         orphaned.append(container)
@@ -165,18 +207,10 @@ def sweep_vap_containers(
             all=True,
             filters={"label": f"{VAP_MANAGED_LABEL}=true"},
         )
-        for container in orphaned_vap_containers(containers):
+        for container in orphaned_vap_containers(containers, target):
             name = _container_name(container)
-            try:
-                container.remove(force=True)
+            if _remove_container(target, container):
                 logger.info("Removed leftover container %s on %s", name, target.label)
-            except Exception as exc:
-                logger.warning(
-                    "Failed to remove leftover container %s on %s: %s",
-                    name,
-                    target.label,
-                    exc,
-                )
     finally:
         close = getattr(client, "close", None)
         if callable(close):
@@ -327,24 +361,22 @@ class DockerRunner:
             f"(status={status})" + (f": {detail}" if detail else "")
         )
 
-    def cleanup(self) -> None:
-        container = self._container
-        client = self._client
+    def cleanup(self) -> bool:
+        if self._container is not None and not _remove_container(
+            self.target, self._container
+        ):
+            return False
         self._process = None
         self._files = None
         self._network = None
         self._container = None
+        client, self._client = self._client, None
         try:
-            if container is not None:
-                container.remove(force=True)
-        except Exception as exc:
-            logger.warning(
-                "Failed to remove container on %s: %s",
-                self.target.label,
-                exc,
-            )
-        finally:
             close = getattr(client, "close", None)
             if callable(close):
                 close()
-            self._client = None
+        except Exception as exc:
+            logger.warning(
+                "Failed to close Docker client on %s: %s", self.target.label, exc
+            )
+        return True

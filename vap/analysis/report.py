@@ -128,8 +128,9 @@ def system_prompt(language: str) -> str:
         f"Write in {lang}. Output exactly these Markdown sections in this order, each "
         "starting with its heading line, and nothing before the first heading:\n"
         f"{headings}\n"
-        f"Section guidance: '{sections[0]}': 3 to 5 bullets; the first bullet answers "
-        "directly how much faster or slower B is; then which pillars move and the "
+        f"Section guidance: '{sections[0]}': reserved for the measured verdict. "
+        "Only timed benchmark findings establish speed. Respect comparability warnings. "
+        "Trace timings are diagnostic, never a speed verdict. Explain which pillars move and the "
         "mechanism behind each (work per GPU, communication pattern, pipeline). "
         f"'{sections[1]}': one compact table with A, B and change in ms for the time "
         "per token and each pillar (compute, communication, pipeline wait, idle), "
@@ -184,6 +185,10 @@ def conclusion_of(markdown: str, language: str) -> str:
     if sections:
         return next(iter(sections.values()))
     return markdown.strip()[:2000]
+
+
+def measured_conclusion(data: dict, language: str) -> str:
+    return "\n".join("- " + item["text"] for item in ta.timed_findings(data, language))
 
 
 def _ms(us: float | None) -> str:
@@ -321,11 +326,11 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
             "the kinds add up to the total's; a dashed green box means better than the ideal."
         )
     what += (
-        "数值是每张 GPU 生成一个 token 的平均时间（与 TPOT 同口径）："
+        "数值是采样窗口内每张 GPU 的估算时间，不是计时轮 TPOT："
         "计算是 GPU 在跑计算 kernel；通信是只有通信、没有计算的时间（含等待其他 GPU 到齐）；"
         "流水线等待是等另一个 stage 交来数据（气泡）；空闲是 GPU 上没有任何 kernel，多为 CPU 侧发射间隙。"
         if zh
-        else " Values are the average time one GPU spends per generated token (the TPOT basis): "
+        else " Values estimate GPU time per token in the trace, not timed TPOT: "
         "compute is time running compute kernels; communication is time only communicating, with no compute running "
         "(including waiting for peer GPUs); pipeline wait is waiting for another stage's data (the bubble); "
         "idle is no kernel at all, mostly host launch gaps."
@@ -336,11 +341,9 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
     moves = {name: pillars["b"][name] - ideal[name] for name in names}
     if same:
         reading.append(
-            f"B（{b['parallel']}）每生成一个 token 需要 {_ms(tb_us)}，A（{a['parallel']}）为 {_ms(ta_us)}，"
-            f"B {'慢' if delta > 0 else '快'} {abs(delta) / ta_us:.1%}（{_signed_ms(delta)}）。"
+            f"采样估算：每 token A {_ms(ta_us)}，B {_ms(tb_us)}（{_signed_ms(delta)}）。"
             if zh
-            else f"B ({b['parallel']}) needs {_ms(tb_us)} per generated token vs {_ms(ta_us)} for A ({a['parallel']}): "
-            f"{abs(delta) / ta_us:.1%} {'slower' if delta > 0 else 'faster'} ({_signed_ms(delta)})."
+            else f"Profiled estimate per token: A {_ms(ta_us)}, B {_ms(tb_us)} ({_signed_ms(delta)})."
         )
         reading.append(
             ("按类型拆分：" if zh else "By kind: ")
@@ -357,12 +360,11 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
     else:
         gap = tb_us - ta_us
         reading.append(
-            f"A（{a['parallel']}，{a['gpus']} 卡）每个 token {_ms(ta_us)}，B（{b['parallel']}，{b['gpus']} 卡）{_ms(tb_us)}，"
-            f"比 A {'还慢' if gap > 0 else '快'} {_ms(abs(gap))}：加速比 {p['speedup']:.2f}×，"
+            f"采样估算：A（{a['parallel']}，{a['gpus']} 卡）每个 token {_ms(ta_us)}，B（{b['parallel']}，{b['gpus']} 卡）{_ms(tb_us)}，"
+            f"差值 {_signed_ms(gap)}，"
             f"完美线性扩展应为 {p['ideal_speedup']:.2f}×（{_ms(p['linear_us'])}），扩展效率 {_pct(p['scaling_efficiency'])}。"
             if zh
-            else f"A ({a['parallel']}, {a['gpus']} GPUs) needs {_ms(ta_us)} per token and B ({b['parallel']}, {b['gpus']} GPUs) "
-            f"{_ms(tb_us)}, {_ms(abs(gap))} {'slower' if gap > 0 else 'faster'} than A: speedup {p['speedup']:.2f}x, "
+            else f"Profiled estimate per token: A {_ms(ta_us)}, B {_ms(tb_us)}, delta {_signed_ms(gap)}; "
             f"perfect linear scaling would be {p['ideal_speedup']:.2f}x ({_ms(p['linear_us'])}), "
             f"scaling efficiency {_pct(p['scaling_efficiency'])}."
         )
@@ -447,10 +449,10 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
     if main:
         if same:
             if zh:
-                text = f"{'B 变慢' if delta > 0 else 'B 变快'}主要来自{listed(main)}"
+                text = f"采样时间差的主要分项：{listed(main)}"
                 text += f"；{listed(offset)}抵消了一部分。" if offset else "。"
             else:
-                text = f"B is {'slower' if delta > 0 else 'faster'} mainly because of {listed(main)}"
+                text = f"Largest contributions to the trace delta: {listed(main)}"
                 text += (
                     f"; {listed(offset)} {'offset' if len(offset) > 1 else 'offsets'} part of it."
                     if offset
@@ -596,11 +598,11 @@ def _communication_notes(
 ) -> dict[str, Any]:
     what = (
         "生成一个 token 时，每种通信发生多少次、每次多久。单次时间拆成传输（同一次通信中最快那张卡的 kernel 时间）"
-        "和等待（先到的卡等最慢的卡到齐）。流水线等待是某个 stage 在等另一个 stage 交来数据（气泡），不是数据传输本身。"
+        "和估算等待（超出基准的部分）。该方法无法识别所有卡共同经历的争用，也不能单独证明到达顺序。"
         "下方逐 GPU 展示每张卡在一个 token 里花在通信和等待上的时间。"
         if zh
         else "How often each kind of communication happens per generated token and how long one call takes. "
-        "A call's time splits into transfer (the fastest GPU's kernel time for that call) and wait (early GPUs waiting for the last one). "
+        "The shortest kernel duration estimates transfer; excess time estimates wait. This cannot distinguish shared contention or prove arrival order. "
         "Pipeline wait is a stage waiting for another stage's data (the bubble), not the transfer itself. "
         "Below, every GPU's communication and waiting per token."
     )
@@ -723,9 +725,9 @@ def _communication_notes(
             early = max(waits, key=waits.get)
             late = min(waits, key=waits.get)
             reading.append(
-                f"{side.upper()} 中 GPU {early} 每个 token 等其他卡 {_ms(waits[early])}，GPU {late} 只等 {_ms(waits[late])}：GPU {late} 通常最后到达（计算更慢或发射更晚）。"
+                f"{side.upper()} 估算每 token 等待：GPU {early} {_ms(waits[early])}，GPU {late} {_ms(waits[late])}。需对齐各卡发射时间才能验证到达顺序。"
                 if zh
-                else f"In {side.upper()}, GPU {early} waits {_ms(waits[early])} per token for its peers and GPU {late} only {_ms(waits[late])}: GPU {late} usually arrives last (slower compute or later launches)."
+                else f"{side.upper()} estimated wait per token: GPU {early} {_ms(waits[early])}, GPU {late} {_ms(waits[late])}. Check aligned launches before inferring arrival order."
             )
     for side in ("a", "b"):
         pipe = p["pillars"][side]["pipeline"]
@@ -738,26 +740,26 @@ def _communication_notes(
         bottleneck = max(busy, key=busy.get)
         hand_text = (
             (
-                f"stage 之间传激活值、广播采样结果本身很快（每次传输约 {hand['xfer_us']:.1f} µs）；"
+                f"估算每次传输 {hand['xfer_us']:.1f} µs；"
                 if zh
-                else f"passing activations and sampled tokens between stages is cheap (about {hand['xfer_us']:.1f} µs per transfer); "
+                else f"estimated transfer {hand['xfer_us']:.1f} µs per call; "
             )
             if hand
             else ""
         )
         reading.append(
-            f"{side.upper()} 的流水线：{hand_text}主要开销是流水线等待，S{waiting} 的卡每个 token 平均等 {_ms(bubbles[waiting])}"
-            f"（S{bottleneck} 计算最多，其他 stage 要等它），全部 GPU 平均 {_ms(pipe)}。"
+            f"{side.upper()} 的流水线：{hand_text}S{waiting} 每 token 估算等待 {_ms(bubbles[waiting])}，全部 GPU 平均 {_ms(pipe)}。"
+            f"S{bottleneck} 计算时间最长，需核对收发依赖才能判断它是否阻塞了其他阶段。"
             if zh
-            else f"{side.upper()}'s pipeline: {hand_text}the cost is waiting: S{waiting} GPUs wait {_ms(bubbles[waiting])} per token "
-            f"(S{bottleneck} computes most and the others wait for it), {_ms(pipe)} per GPU on average."
+            else f"{side.upper()}'s pipeline: {hand_text}estimated wait on S{waiting} {_ms(bubbles[waiting])} per token, "
+            f"{_ms(pipe)} per GPU on average. S{bottleneck} has the most compute time; verify send/receive dependencies before inferring a bottleneck."
         )
     hidden = [p["round"][side]["overlap"] for side in ("a", "b")]
     reading.append(
         (
-            "通信和计算在同一个 stream 上串行执行，没有被计算遮盖，所以通信时间直接加在每个 token 上。"
+            "采样中计算与通信的重叠均不足 50 µs，需结合 stream 和依赖关系判断原因。"
             if zh
-            else "Communication runs on the compute stream, so none of it hides under compute: its time adds directly to every token."
+            else "Both traces show under 50 µs of overlap. Check streams and dependencies before inferring serialization."
         )
         if max(hidden) < 50
         else (
@@ -783,19 +785,14 @@ def _timeline_notes(
     data: dict[str, Any], p: dict[str, Any], zh: bool
 ) -> dict[str, Any]:
     timelines = p.get("timeline") or {}
-    count = (
-        max((t or {}).get("median_of", 0) for t in timelines.values())
-        if timelines
-        else 0
-    )
     what = (
-        f"选一个有代表性的 token（采样到的 {count} 个中时长最接近中位数的那个），把每张 GPU 在这段时间里做的事按时间顺序画出来，A 和 B 用同一时间轴。"
+        "各选一个跨卡窗口长度最接近中位数的引擎 step，A 和 B 用同一时间轴。"
         "蓝色是计算，橙色是通信传输，黄色是等其他 GPU 到齐，紫色是 stage 交接，红色是等另一个 stage（流水线气泡），灰色是空闲。"
-        "流水线并行时一个 token 包含每个 micro-batch 各一个 step。"
+        "跨卡窗口不是请求的 TPOT。"
         if zh
-        else f"One representative token (of {count} sampled, the one closest to the median length), every GPU's activity in time order, A and B on the same time axis. "
+        else "One engine step per run, closest to the median cross-rank span, on a shared time axis. "
         "Blue is compute, orange communication transfer, yellow waiting for peer GPUs, purple stage hand-off, red waiting for another stage (pipeline bubble), gray idle. "
-        "With pipeline parallelism one token spans one step per micro-batch."
+        "The cross-rank span is not request TPOT."
     )
     reading: list[str] = []
     for side in ("a", "b"):
@@ -813,12 +810,12 @@ def _timeline_notes(
 
         waits = mean("bubble") >= 1
         reading.append(
-            f"{side.upper()} 的这个 token 用时 {_ms(timeline['window_us'])}（{timeline['steps']} 个 step）：每张卡平均计算 {_ms(mean('compute') + mean('overlap'))}、"
+            f"{side.upper()} 跨卡窗口 {_ms(timeline['window_us'])}（{timeline['steps']} 个 step）：每张卡平均计算 {_ms(mean('compute') + mean('overlap'))}、"
             f"通信 {_ms(mean('comm_xfer') + mean('comm_wait'))}、"
             + (f"等其他 stage {_ms(mean('bubble'))}、" if waits else "")
             + f"空闲 {_ms(mean('idle'))}。"
             if zh
-            else f"{side.upper()}'s token takes {_ms(timeline['window_us'])} ({timeline['steps']} step{'' if timeline['steps'] == 1 else 's'}): "
+            else f"{side.upper()} cross-rank span {_ms(timeline['window_us'])} ({timeline['steps']} step{'' if timeline['steps'] == 1 else 's'}): "
             f"per GPU on average compute {_ms(mean('compute') + mean('overlap'))}, "
             f"communication {_ms(mean('comm_xfer') + mean('comm_wait'))}, "
             + (f"waiting for another stage {_ms(mean('bubble'))}, " if waits else "")
@@ -1023,24 +1020,8 @@ def rule_narrative(data: dict[str, Any], language: str) -> str:
             - stage["round"]["idle"]
         )
 
-    bridge = notes["bridge"]["reading"]
     compute = notes["compute"]["reading"]
     communication = notes["communication"]["reading"]
-    conclusion = list(bridge)
-    if len(compute) >= 4:
-        conclusion.append(compute[3])
-    if communication:
-        conclusion.append(
-            communication[1]
-            if len(communication) > 1 and "all-reduce" in communication[1]
-            else communication[0]
-        )
-    pipeline = [
-        line
-        for line in communication
-        if line.startswith(("A 的流水线", "B 的流水线", "A's pipeline", "B's pipeline"))
-    ]
-    conclusion.extend(pipeline[:1])
 
     pillar_names = PILLAR_NAMES[language]
     pillars = p["pillars"]
@@ -1129,9 +1110,9 @@ def rule_narrative(data: dict[str, Any], language: str) -> str:
         )
     if (mb["exposed_comm_share"] or 0) >= 0.2:
         recs.append(
-            f"- B 每张卡每个 token 有 {_ms(mb['exposed_comm_us'])} 的暴露通信（占 {_pct(mb['exposed_comm_share'])}）：all-reduce 与计算串行。可评估更小的 TP（配合 DP 提升吞吐）、融合 all-reduce+RMSNorm 或通信计算重叠方案（估计收益上限为暴露通信时间）。"
+            f"- B 每张卡每个 token 有 {_ms(mb['exposed_comm_us'])} 的暴露通信（占 {_pct(mb['exposed_comm_share'])}）。先核对通信类型、stream 和依赖关系，再评估重叠方案。"
             if zh
-            else f"- B spends {_ms(mb['exposed_comm_us'])} per GPU and token in exposed communication ({_pct(mb['exposed_comm_share'])}): all-reduces serialize with compute. Evaluate smaller TP (with DP for throughput), fused all-reduce + RMSNorm or communication/compute overlap (upper bound: the exposed time)."
+            else f"- B spends {_ms(mb['exposed_comm_us'])} per GPU and token in exposed communication ({_pct(mb['exposed_comm_share'])}). Check operations, streams and dependencies before attempting overlap."
         )
     if (mb["idle_share"] or 0) >= 0.15:
         recs.append(
@@ -1168,7 +1149,7 @@ def rule_narrative(data: dict[str, Any], language: str) -> str:
         )
 
     body = {
-        names[0]: [f"- {line}" for line in conclusion],
+        names[0]: [measured_conclusion(data, language)],
         names[1]: table,
         names[2]: [f"- {line}" for line in compute] or ["-"],
         names[3]: [f"- {line}" for line in communication] or ["-"],

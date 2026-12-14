@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import csv
+import hashlib
 import json
 import math
 import re
@@ -27,9 +28,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from vap.config import parallel_sizes
-from vap.postprocess.fuse import load_trace
+from vap.postprocess.json_trace import iter_trace_events
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 10
 # A decode step this many times longer than the phase median (warm-up, a
 # profiler flush) is dropped: one such step can double a mean of a dozen.
 OUTLIER_STEP_FACTOR = 3.0
@@ -420,21 +421,12 @@ def _parse_ranks(value: Any) -> tuple[int, ...] | None:
 
 
 def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
-    data = load_trace(path)
-    match = _RANK_RE.search(path.name)
-    distributed = data.get("distributedInfo")
-    distributed = distributed if isinstance(distributed, dict) else {}
-    if match:
-        rank = int(match.group(1))
-    elif isinstance(distributed.get("rank"), int):
-        rank = distributed["rank"]
-    else:
-        rank = fallback_rank
+    data = {}
 
     kernels: list[Kernel] = []
     spans: list[tuple[float, float, str, Any]] = []
     launches: list[tuple[float, Any, int]] = []
-    for event in data["traceEvents"]:
+    for event in iter_trace_events(path, data):
         if not isinstance(event, dict) or event.get("ph") != "X":
             continue
         ts, dur = event.get("ts"), event.get("dur")
@@ -468,6 +460,12 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
         elif category in LAUNCH_CATEGORIES and correlation is not None:
             launches.append((start, event.get("tid"), correlation))
 
+    match = _RANK_RE.search(path.name)
+    distributed = data.get("distributedInfo")
+    distributed = distributed if isinstance(distributed, dict) else {}
+    rank = int(match.group(1)) if match else distributed.get("rank")
+    if not isinstance(rank, int):
+        rank = fallback_rank
     kernels.sort(key=lambda kernel: kernel.start)
     steps, unanchored = _build_steps(kernels, spans, launches)
     base_ns = data.get("baseTimeNanoseconds")
@@ -594,9 +592,12 @@ def match_steps(
     return groups, shifts
 
 
-def pp_key(kernel: Kernel) -> tuple[str, tuple[int, ...] | None]:
+PPKey = tuple[str, tuple[int, ...] | None, int | None]
+
+
+def pp_key(kernel: Kernel) -> PPKey:
     op = kernel.op
-    return ("p2p" if op in ("send", "recv") else op), kernel.group
+    return ("p2p" if op in ("send", "recv") else op), kernel.group, kernel.nelems
 
 
 def match_collectives(
@@ -623,10 +624,22 @@ def match_collectives(
     end_offsets: dict[int, list[float]] = defaultdict(list)
     for (dim, members), by_rank in queues.items():
         lists = [by_rank.get(member, []) for member in members if member in present]
-        if len(lists) < 2 or len({len(items) for items in lists}) != 1:
+        if (
+            len(lists) < 2
+            or len(lists) != len(members)
+            or len({len(items) for items in lists}) != 1
+        ):
             continue
         for index in range(len(lists[0])):
             kernels = [items[index] for items in lists]
+            if len({kernel.op for kernel in kernels}) != 1:
+                continue
+            if (
+                kernels[0].op
+                in ("all_reduce", "broadcast", "all_gather", "reduce_scatter")
+                and len({kernel.nelems for kernel in kernels}) != 1
+            ):
+                continue
             durations = [kernel.duration for kernel in kernels]
             fastest = min(durations)
             for kernel in kernels:
@@ -668,7 +681,7 @@ def spilled_pp(steps: Sequence[Step]) -> dict[int, list[Kernel]]:
 def step_intervals(
     step: Step,
     waits: dict[int, float],
-    pp_floor: dict[tuple[str, tuple[int, ...] | None], float],
+    pp_floor: dict[PPKey, float],
     carried: Sequence[Kernel] = (),
 ) -> list[tuple[float, float, str]]:
     intervals: list[tuple[float, float, str]] = []
@@ -842,35 +855,30 @@ def _token_timeline(
     groups: Sequence[Sequence[Step]],
     ranks: Sequence[RankTrace],
     engine: Topology,
-    pp_floor: dict[tuple[str, tuple[int, ...] | None], float],
+    pp_floor: dict[PPKey, float],
     spilled: dict[int, dict[int, list[Kernel]]],
 ) -> dict[str, Any] | None:
-    """The window of `engine.pp` consecutive steps (one token for a full
-    pipeline) whose length is closest to the median, for every rank."""
-    size = max(1, engine.pp)
-    windows = [groups[index : index + size] for index in range(len(groups) - size + 1)]
-    if not windows:
+    """Show one observed engine step; PP depth does not determine token cadence."""
+    if not groups:
         return None
 
-    def span(window: Sequence[Sequence[Step]]) -> tuple[float, float]:
-        steps = [step for group in window for step in group]
+    def span(steps: Sequence[Step]) -> tuple[float, float]:
         return min(step.start for step in steps), max(step.end for step in steps)
 
-    lengths = [high - low for low, high in map(span, windows)]
+    lengths = [high - low for low, high in map(span, groups)]
     middle = statistics.median(lengths)
-    chosen = min(range(len(windows)), key=lambda index: abs(lengths[index] - middle))
-    low, high = span(windows[chosen])
-    intervals: dict[int, list[tuple[float, float, str]]] = defaultdict(list)
-    for group in windows[chosen]:
-        waits = match_collectives(group, ranks, engine)[0]
-        for rank, step in zip(ranks, group):
-            intervals[rank.rank].extend(
-                step_intervals(step, waits, pp_floor, spilled[rank.rank][id(step)])
-            )
+    chosen = min(range(len(groups)), key=lambda index: abs(lengths[index] - middle))
+    group = groups[chosen]
+    low, high = span(group)
+    waits = match_collectives(group, ranks, engine)[0]
+    intervals = {
+        rank.rank: step_intervals(step, waits, pp_floor, spilled[rank.rank][id(step)])
+        for rank, step in zip(ranks, group)
+    }
     return {
         "window_us": round(high - low, 1),
-        "steps": size,
-        "median_of": len(windows),
+        "steps": 1,
+        "median_of": len(groups),
         "ranks": [
             {
                 "rank": rank.rank,
@@ -1054,12 +1062,36 @@ def analyze(
             "No trace with GPU kernels and vLLM step annotations was found"
         )
     replicas = _replicas(loaded)
-    ranks = replicas[0]
-    topology = topology or Topology(tp=len(ranks))
+    topology = topology or Topology(tp=len(replicas[0]))
     # Each data-parallel engine is its own TP x PP world.
     engine = Topology(topology.tp, topology.pp, 1, topology.ep)
-    if engine.tp * engine.pp != len(ranks):
-        engine = Topology(tp=len(ranks))
+    if (
+        topology.dp > 1
+        and len(replicas) == 1
+        and [rank.rank for rank in replicas[0]] == list(range(topology.gpus))
+    ):
+        replicas = [
+            replicas[0][start : start + engine.gpus]
+            for start in range(0, topology.gpus, engine.gpus)
+        ]
+        expected_ranks = list(range(topology.gpus))
+    else:
+        expected_ranks = list(range(engine.gpus)) * topology.dp
+    ranks = replicas[0]
+    observed = [[rank.rank for rank in replica] for replica in replicas]
+    if (
+        len(replicas) != topology.dp
+        or [rank for ids in observed for rank in ids] != expected_ranks
+    ):
+        raise ValueError(
+            f"Incomplete or duplicate rank traces for {topology.label}: expected "
+            f"ranks {expected_ranks}, got {observed}"
+        )
+    world_sizes = {rank.world_size for rank in loaded if rank.world_size is not None}
+    if len(world_sizes) > 1 or not world_sizes.issubset({engine.gpus, topology.gpus}):
+        raise ValueError(
+            f"Rank traces declare world_size {sorted(world_sizes)}, inconsistent with {topology.label}"
+        )
     for rank in ranks:
         streams = Counter(
             kernel.stream for kernel in rank.kernels if kernel.kind in HIDING
@@ -1074,6 +1106,26 @@ def analyze(
     complete = [group for group in groups if all(step.complete for step in group)]
     outliers = outlier_steps(complete)
     kept = [group for index, group in enumerate(complete) if index not in outliers]
+    decode_steps = {
+        index: _group_wall(group)
+        for index, group in enumerate(complete)
+        if group[0].phase == "decode"
+    }
+    decode_summary = {}
+    if decode_steps:
+        decode_summary = {
+            "count": len(decode_steps),
+            "all_mean_us": statistics.fmean(decode_steps.values()),
+            "median_us": statistics.median(decode_steps.values()),
+            "filtered_mean_us": statistics.fmean(
+                value for index, value in decode_steps.items() if index not in outliers
+            ),
+            "excluded_indices": [
+                position
+                for position, index in enumerate(decode_steps)
+                if index in outliers
+            ],
+        }
 
     typical: dict[int, int] = {}
     for stage in range(engine.pp):
@@ -1087,8 +1139,8 @@ def analyze(
             typical[stage] = counts.most_common(1)[0][0]
     plans = stage_plans(layout, engine, typical)
 
-    pp_floor: dict[tuple[str, tuple[int, ...] | None], float] = {}
-    for group in complete:
+    pp_floor: dict[PPKey, float] = {}
+    for group in kept:
         for step in group:
             for kernel in step.comms:
                 if kernel.dim == "pp":
@@ -1258,6 +1310,11 @@ def analyze(
             "collectives": _collective_summary(collectives[phase], rank_steps),
             "kernels": _phase_kernels(phase_kernels[phase], rank_steps),
             "step_us_series": [round(value, 1) for value in step_series[phase]],
+            **(
+                {"raw_step_us_series": list(decode_steps.values())}
+                if phase == "decode"
+                else {}
+            ),
             "token_timeline": _token_timeline(
                 by_phase[phase], ranks, engine, pp_floor, spilled
             ),
@@ -1340,6 +1397,7 @@ def analyze(
             },
             "step_shift_vs_rank0": {str(rank): shift for rank, shift in shifts.items()},
             "matched_steps": len(groups),
+            "decode_summary": decode_summary,
             "outlier_steps": [
                 {
                     "phase": complete[index][0].phase,
@@ -1444,17 +1502,53 @@ def run_header(result: dict[str, Any]) -> dict[str, Any]:
         "concurrency": meta.get("concurrency"),
         "bench": meta.get("bench") or {},
         "bench_profiled": meta.get("bench_profiled") or {},
+        "measurement_id": meta.get("measurement_id"),
+        "timing_source": meta.get("timing_source", "unknown"),
+        "decode_summary": result.get("quality", {}).get("decode_summary", {}),
+        "workload": meta.get("workload") or {},
+        "deployment": meta.get("deployment") or {},
     }
+
+
+def comparison_issues(a: dict, b: dict) -> list[str]:
+    issues = []
+    if a.get("measurement_id") and a.get("measurement_id") == b.get("measurement_id"):
+        issues.append("duplicate measurement")
+    for key in ("model", "concurrency"):
+        if not a.get(key) or not b.get(key) or a[key] != b[key]:
+            issues.append(key)
+    left, right = a.get("workload") or {}, b.get("workload") or {}
+    for key in sorted(left.keys() | right.keys()):
+        if key not in left or key not in right or left[key] != right[key]:
+            issues.append(key)
+    for label, header in (("A", a), ("B", b)):
+        if header.get("timing_source") != "profiler_off":
+            issues.append(f"{label} timing source unknown")
+        workload = header.get("workload") or {}
+        expected = _int_arg(workload, "--num-prompts")
+        bench = header["bench"]
+        if not workload.get("--dataset-name"):
+            issues.append(f"{label} dataset unknown")
+        if workload.get("--dataset-name") == "random" and not all(
+            _int_arg(workload, key)
+            for key in ("--random-input-len", "--random-output-len")
+        ):
+            issues.append(f"{label} random lengths unknown")
+        if not expected or bench.get("failed") or bench.get("requests") != expected:
+            issues.append(f"{label} incomplete or unknown request count")
+    return issues
 
 
 def profiler_slowdown(header: dict[str, Any]) -> float | None:
     """How much slower the profiled benchmark ran than the timed one (output
     throughput), e.g. 0.085 for 8.5%; None without both benchmarks."""
+    if header.get("timing_source", "profiler_off") != "profiler_off":
+        return None
     timed = (header.get("bench") or {}).get("output_tok_s")
     profiled = (header.get("bench_profiled") or {}).get("output_tok_s")
     if not timed or not profiled:
         return None
-    return 1 - profiled / timed
+    return (timed - profiled) / timed
 
 
 def _profiler_text(header: dict[str, Any], label: str = "") -> str | None:
@@ -1466,9 +1560,8 @@ def _profiler_text(header: dict[str, Any], label: str = "") -> str | None:
     return (
         f"{label}the profiled benchmark ran {abs(slowdown):.1%} "
         f"{'slower' if slowdown > 0 else 'faster'} than the timed one "
-        f"({profiled:.2f} vs {timed:.2f} output tok/s): the profiler changed this run's "
-        "behaviour, so trace times show where the time goes but not how fast the run is; "
-        "take speed from the timed benchmark."
+        f"({profiled:.2f} vs {timed:.2f} output tok/s). Seeds and profiling may both "
+        "affect the result. Use timed metrics for speed."
     )
 
 
@@ -1905,7 +1998,7 @@ def analysis_findings(result: dict[str, Any]) -> list[dict[str, str]]:
                 "finding",
                 f"{phase}: pipeline stages are busy "
                 + ", ".join(f"S{stage} {_ms(value)}" for stage, value in busy)
-                + f" per generated token; stage {slow[0]} is the bottleneck and the other stages wait for it "
+                + f" per generated token; stage {slow[0]} has the highest busy time, not proof of a bottleneck "
                 f"(bubble {_ms(step['bubble'] * spr)} per GPU and token).",
             )
         tp_rows = [
@@ -1956,7 +2049,7 @@ def analysis_findings(result: dict[str, Any]) -> list[dict[str, str]]:
             "warning",
             f"One {item['phase']} step took {_ms(item['wall_us'])}, more than "
             f"{OUTLIER_STEP_FACTOR:.0f}x the phase median {_ms(item['phase_median_us'])}; "
-            "it is left out of every number above.",
+            "excluded from filtered attribution, retained in raw_step_us_series.",
         )
     if quality.get("causality_violations_over_tolerance"):
         add(
@@ -1986,32 +2079,193 @@ def analysis_findings(result: dict[str, Any]) -> list[dict[str, str]]:
     return findings
 
 
-def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
-    """Rule-based explanation of a comparison; every number comes from it."""
+def paired_throughput(pairs: Sequence[tuple[dict, dict]]) -> dict:
+    """Exact two-sided sign interval for the median of independent paired ratios."""
+    reference = pairs[0]
+    seen = set()
+    measurements = set()
+    ratios = []
+    runs = []
+    for left, right in pairs:
+        issues = comparison_issues(left, right)
+        if issues:
+            raise ValueError("Incomparable pair: " + ", ".join(issues))
+        for header, baseline in zip((left, right), reference):
+            run = header.get("run")
+            if not run or run in seen:
+                raise ValueError("Each pair needs unique run identifiers")
+            seen.add(run)
+            identity = header.get("measurement_id")
+            if not identity or identity in measurements:
+                raise ValueError("Each pair needs unique measurement fingerprints")
+            measurements.add(identity)
+            if any(
+                header.get(key) != baseline.get(key)
+                for key in ("model", "concurrency", "topology", "deployment", "gpus")
+            ) or header["workload"] | {"--seed": None} != baseline["workload"] | {
+                "--seed": None
+            }:
+                raise ValueError("Configuration changed across pairs")
+            speed = header["bench"].get("output_tok_s")
+            if not speed or speed <= 0 or not math.isfinite(speed):
+                raise ValueError("Each run needs positive timed throughput")
+        ratios.append(right["bench"]["output_tok_s"] / left["bench"]["output_tok_s"])
+        runs.append([left["run"], right["run"]])
+    ordered = sorted(ratios)
+    count = len(ordered)
+    tail = 0
+    interval = None
+    for index in range(count // 2):
+        tail += math.comb(count, index)
+        if 40 * tail > 2**count:
+            break
+        interval = [ordered[index], ordered[-index - 1]]
+    return {
+        "runs": runs,
+        "ratios": ratios,
+        "median": statistics.median(ratios),
+        "ci95": interval,
+    }
+
+
+def timed_findings(
+    result: dict[str, Any], language: str = "en"
+) -> list[dict[str, str]]:
     a, b = result["a"], result["b"]
-    same = result["mode"] == "same_gpus"
+    zh = language == "zh"
     findings: list[dict[str, str]] = []
 
     def add(kind: str, text: str, severity: str = "finding") -> None:
         findings.append({"severity": severity, "kind": kind, "text": text})
 
+    issues = comparison_issues(a, b)
+    paired = result.get("paired_throughput")
+    if paired:
+        count = len(paired["ratios"])
+        text = (
+            f"{count} 对计时吞吐变化中位数"
+            if zh
+            else f"Median throughput change over {count} timed pairs"
+        ) + f": {paired['median'] - 1:+.1%}"
+        if paired["ci95"]:
+            low, high = paired["ci95"]
+            text += f" (95% CI: {low - 1:+.1%} … {high - 1:+.1%})"
+        else:
+            text += (
+                "；不足 6 对，不报告 95% 置信区间。"
+                if zh
+                else "; fewer than 6 pairs, no 95% interval."
+            )
+        text += (
+            " 以下数据仅对应第一对。"
+            if zh
+            else " Details below refer to the first pair only."
+        )
+        add("confidence", text)
+    if issues:
+        prefix = (
+            "不判断快慢，以下信息不同或缺失："
+            if zh
+            else "No speed verdict. Mismatched or missing: "
+        )
+        add("comparability", prefix + ", ".join(issues), "warning")
     speed_a, speed_b = a["bench"].get("output_tok_s"), b["bench"].get("output_tok_s")
     if speed_a and speed_b:
-        text = (
-            f"Timed benchmark (profiler off): B ({b['parallel']}) {speed_b:.2f} vs A ({a['parallel']}) "
-            f"{speed_a:.2f} output tok/s, {speed_b / speed_a - 1:+.1%}"
+        verified = all(
+            header.get("timing_source") == "profiler_off" for header in (a, b)
         )
+        prefix = (
+            ("计时轮（关闭 profiler）" if verified else "观测值（计时来源未知）")
+            if zh
+            else (
+                "Timed benchmark (profiler off)"
+                if verified
+                else "Observed benchmark (timing source unknown)"
+            )
+        )
+        text = (
+            f"{prefix}：B {speed_b:.2f} 对 A {speed_a:.2f} 输出 tok/s"
+            if zh
+            else f"{prefix}: B ({b['parallel']}) {speed_b:.2f} vs A ({a['parallel']}) "
+            f"{speed_a:.2f} output tok/s"
+        )
+        if not issues:
+            text += f", {speed_b / speed_a - 1:+.1%}"
         tpot_a, tpot_b = a["bench"].get("tpot_ms_mean"), b["bench"].get("tpot_ms_mean")
         if tpot_a and tpot_b:
-            text += f"; mean TPOT {tpot_b:.2f} vs {tpot_a:.2f} ms"
+            text += (
+                f"；平均 TPOT {tpot_b:.2f} 对 {tpot_a:.2f} ms"
+                if zh
+                else f"; mean TPOT {tpot_b:.2f} vs {tpot_a:.2f} ms"
+            )
+        add("speed", text + ".")
+        if not issues and not paired:
+            add(
+                "confidence",
+                (
+                    "仅一对计时结果，不能估计跨轮置信区间。"
+                    if zh
+                    else "One timed pair; no run-to-run confidence interval."
+                ),
+            )
+    else:
         add(
-            "speed",
-            text + ". This is the speed verdict; the trace numbers below explain it.",
+            "comparability",
+            (
+                "缺少计时轮吞吐，Trace 仅供分析，不判断快慢。"
+                if zh
+                else "Missing timed throughput. Trace only; no speed verdict."
+            ),
+            "warning",
+        )
+    first, second = a.get("deployment") or {}, b.get("deployment") or {}
+    changes = [
+        key
+        for key in sorted(first.keys() | second.keys())
+        if key not in first or key not in second or first[key] != second[key]
+    ]
+    if changes:
+        add(
+            "comparability",
+            ("请核对部署差异：" if zh else "Check deployment differences: ")
+            + ", ".join(changes),
+            "warning",
         )
     for header, label in ((a, "A"), (b, "B")):
         distortion = _profiler_text(header, f"In {label} ")
         if distortion:
+            if zh:
+                distortion = f"{label} 采样轮相对计时轮的吞吐变化：{-profiler_slowdown(header):+.1%}。随机种子和采样都可能影响结果，不能用 trace 判断快慢。"
             add("profiler", distortion, "warning")
+        summary = header.get("decode_summary") or {}
+        if summary.get("excluded_indices"):
+            positions = ", ".join(
+                str(index + 1) for index in summary["excluded_indices"]
+            )
+            add(
+                "outlier",
+                (
+                    f"{label} 过滤了第 {positions} 个 decode step。全量均值 / 中位数 / 过滤后均值："
+                    if zh
+                    else f"{label} excluded decode steps (1-based): {positions}. Full mean / median / filtered mean: "
+                )
+                + " / ".join(
+                    _ms(summary[key])
+                    for key in ("all_mean_us", "median_us", "filtered_mean_us")
+                ),
+                "warning",
+            )
+    return findings
+
+
+def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
+    """Rule-based explanation of a comparison; every number comes from it."""
+    a, b = result["a"], result["b"]
+    same = result["mode"] == "same_gpus"
+    findings = timed_findings(result)
+
+    def add(kind: str, text: str) -> None:
+        findings.append({"severity": "finding", "kind": kind, "text": text})
 
     for phase, data in result["phases"].items():
         total_a, total_b = data["round_us"]["a"], data["round_us"]["b"]
@@ -2025,7 +2279,7 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
             )
         else:
             text = (
-                f"{phase}: {a['parallel']} ({a['gpus']} GPUs) → {b['parallel']} ({b['gpus']} GPUs) changes the time "
+                f"{phase}: in the profiled trace {a['parallel']} ({a['gpus']} GPUs) → {b['parallel']} ({b['gpus']} GPUs) changes the time "
                 f"per generated token from {_ms(total_a)} to {_ms(total_b)}: speedup {data['speedup']:.2f}x vs linear "
                 f"{data['ideal_speedup']:.2f}x (scaling efficiency {_pct(data['scaling_efficiency'])}); with the compute "
                 f"shared by the GPUs and communication, pipeline wait and idle as in A, B would need "
@@ -2105,13 +2359,7 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
                     "pipeline",
                     f"{phase}: in {label} the stages are busy "
                     + ", ".join(f"S{stage} {_ms(value)}" for stage, value in busy)
-                    + f" per generated token; S{slow[0]} is the bottleneck (it also runs the "
-                    + (
-                        "LM head, logits gather and sampling"
-                        if slow[0] == len(stages) - 1
-                        else "embedding"
-                    )
-                    + f"), so the other stages idle in a pipeline bubble of "
+                    + f" per generated token; S{slow[0]} has the highest busy time. Estimated bubble: "
                     f"{_ms(data['round'][side]['bubble'])} per GPU and token.",
                 )
         work_a, work_b = data["work"]["a"], data["work"]["b"]
@@ -2268,6 +2516,7 @@ def _int_arg(cfg: dict[str, Any], *keys: str) -> int | None:
 
 
 _BENCH_FIELDS = {
+    "failed": r"Failed requests:\s+([\d.]+)",
     "requests": r"Successful requests:\s+([\d.]+)",
     "output_tok_s": r"Output token throughput \(tok/s\):\s+([\d.]+)",
     "request_s": r"Request throughput \(req/s\):\s+([\d.]+)",
@@ -2278,17 +2527,29 @@ _BENCH_FIELDS = {
 }
 
 
-def bench_metrics(run_dir: Path, name: str = "vllm_bench.log") -> dict[str, float]:
+def _benchmark_record(run_dir: Path, name: str) -> tuple[dict[str, float], str | None]:
     try:
-        text = (run_dir / name).read_text(encoding="utf-8", errors="replace")[-200_000:]
+        with (run_dir / name).open("rb") as source:
+            fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
+            size = source.seek(0, 2)
+            source.seek(max(0, size - 200_000))
+            text = source.read().decode("utf-8", errors="replace")
     except OSError:
-        return {}
+        return {}, None
     metrics = {}
     for key, pattern in _BENCH_FIELDS.items():
         matches = re.findall(pattern, text)
         if matches:
             metrics[key] = float(matches[-1])
-    return metrics
+    return metrics, fingerprint
+
+
+def bench_metrics(run_dir: Path, name: str = "vllm_bench.log") -> dict[str, float]:
+    return _benchmark_record(run_dir, name)[0]
+
+
+def _config_digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 DTYPE_BYTES = {"bfloat16": 2, "float16": 2, "float32": 4, "float8_e4m3fn": 1}
@@ -2298,6 +2559,13 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
     """Model, parallel layout, decode concurrency and decoder layer count from
     a VAP run's config.json, the model's Hugging Face config.json and the
     benchmark log."""
+    timed, identity = _benchmark_record(run_dir, "vllm_bench.log")
+    profiled, profile_id = _benchmark_record(run_dir, "vllm_bench_profile.log")
+    separate = bool(
+        timed.get("output_tok_s")
+        and profiled.get("output_tok_s")
+        and identity != profile_id
+    )
     info: dict[str, Any] = {
         "model": None,
         "tensor_parallel": None,
@@ -2306,8 +2574,12 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         "num_layers": None,
         "model_shape": None,
         "concurrency": None,
-        "bench": bench_metrics(run_dir),
-        "bench_profiled": bench_metrics(run_dir, "vllm_bench_profile.log"),
+        "bench": timed,
+        "bench_profiled": profiled,
+        "measurement_id": identity,
+        "timing_source": "profiler_off" if separate else "unknown",
+        "workload": {},
+        "deployment": {},
     }
     try:
         config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
@@ -2315,6 +2587,72 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         info["model"] = model_cfg["model_name"]
         deploy = config.get("vllm_deploy_cfg") or {}
         bench = config.get("vllm_bench_cfg") or {}
+        container = config.get("container_cfg") or {}
+        if "--profile" in bench:
+            info["timing_source"] = "profiled"
+        elif timed and (config.get("profiler_cfg") or {}).get("enable") is False:
+            info["timing_source"] = "profiler_off"
+        info["workload"] = {
+            key: bench[key]
+            for key in (
+                "--dataset-name",
+                "--dataset-path",
+                "--num-prompts",
+                "--max-concurrency",
+                "--random-input-len",
+                "--random-output-len",
+                "--random-range-ratio",
+                "--request-rate",
+                "--seed",
+                "--endpoint",
+                "--backend",
+            )
+            if key in bench
+        }
+        ignored = {
+            "--save-result",
+            "--save-detailed",
+            "--result-dir",
+            "--result-filename",
+            "--host",
+            "--port",
+            "--percentile-metrics",
+            "--metric-percentiles",
+            "--disable-tqdm",
+        }
+        for key in bench.keys() - info["workload"].keys() - ignored:
+            info["workload"][key] = _config_digest(bench[key])
+        info["workload"]["--dtype"] = deploy.get("--dtype", "auto")
+        info["workload"]["--quantization"] = deploy.get("--quantization")
+        info["workload"]["--kv-cache-dtype"] = deploy.get("--kv-cache-dtype", "auto")
+        info["deployment"] = {
+            key: container.get(key) for key in ("image_name", "image_tag", "devices")
+        }
+        info["deployment"].update(
+            {
+                key: deploy.get(key)
+                for key in (
+                    "--max-num-seqs",
+                    "--max-model-len",
+                    "--gpu-memory-utilization",
+                    "--kv-cache-memory-bytes",
+                    "--max-num-batched-tokens",
+                )
+            }
+        )
+        info["deployment"]["runner"] = (container.get("env_vars") or {}).get(
+            "VLLM_USE_V2_MODEL_RUNNER"
+        )
+        for key in (
+            deploy.keys()
+            - info["deployment"].keys()
+            - {"--host", "--port", "--dtype", "--kv-cache-dtype", "--quantization"}
+        ):
+            info["deployment"][key] = _config_digest(deploy[key])
+        for key in container.keys() - info["deployment"].keys():
+            info["deployment"][f"container.{key}"] = _config_digest(container[key])
+        for key in ("distributed_cfg", "model_cfg"):
+            info["deployment"][key] = _config_digest(config.get(key))
         tp, pp, dp, ep = parallel_sizes(deploy)
         topology = Topology(tp, pp, dp, ep)
         info["tensor_parallel"] = tp
@@ -2515,6 +2853,7 @@ def render_analysis_markdown(result: dict[str, Any]) -> str:
 
 def _quality_rows(result: dict[str, Any]) -> list[tuple[str, Any]]:
     meta, quality = result["meta"], result["quality"]
+    summary = quality.get("decode_summary") or {}
     return [
         ("Parallel layout", meta.get("parallel")),
         (
@@ -2525,6 +2864,17 @@ def _quality_rows(result: dict[str, Any]) -> list[tuple[str, Any]]:
         ),
         ("Steps matched across ranks", quality["matched_steps"]),
         ("Incomplete steps dropped", quality.get("incomplete_steps", 0)),
+        (
+            "Decode step: full mean / median / filtered mean",
+            (
+                " / ".join(
+                    _ms(summary[key])
+                    for key in ("all_mean_us", "median_us", "filtered_mean_us")
+                )
+                if summary
+                else "n/a"
+            ),
+        ),
         (
             "Outlier steps dropped",
             ", ".join(
@@ -3279,12 +3629,14 @@ def agent_summary(
         "concurrency": meta.get("concurrency"),
         "bench": meta.get("bench"),
         "bench_profiled": meta.get("bench_profiled"),
+        "timing_source": meta.get("timing_source", "unknown"),
         "quality": {
             key: quality.get(key, 0)
             for key in (
                 "matched_steps",
                 "incomplete_steps",
                 "outlier_steps",
+                "decode_summary",
                 "expected_markers_per_step",
                 "markers_per_step",
                 "residual_clock_offset_us_max_abs",
@@ -3395,6 +3747,7 @@ def compare_summary(
         "a": result["a"],
         "b": result["b"],
         "findings": compare_findings(result),
+        "paired_throughput": result.get("paired_throughput"),
         "phases": phases,
     }
 
@@ -3448,6 +3801,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     compare_parser = subparsers.add_parser("compare", help="Compare two analyzed runs")
     compare_parser.add_argument("base", type=Path, help="attribution.json of run A")
     compare_parser.add_argument("target", type=Path, help="attribution.json of run B")
+    compare_parser.add_argument(
+        "--pair",
+        nargs=2,
+        type=Path,
+        action="append",
+        default=[],
+        metavar=("A", "B"),
+        help="Additional independent, interleaved A/B attribution JSON files; repeat for each pair",
+    )
     compare_parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
@@ -3464,8 +3826,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(
                 "--num-layers is required: the run's model config could not be read"
             )
-        topology = Topology(**(info["topology"] or {}))
+        topology = Topology(**info["topology"]) if info["topology"] else None
         if args.tp or args.pp:
+            topology = topology or Topology()
             topology = Topology(
                 args.tp or topology.tp, args.pp or topology.pp, topology.dp, topology.ep
             )
@@ -3478,6 +3841,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             concurrency=info["concurrency"],
             bench=info["bench"],
             bench_profiled=info["bench_profiled"],
+            timing_source=info["timing_source"],
+            measurement_id=info["measurement_id"],
+            workload=info["workload"],
+            deployment=info["deployment"],
             model_shape=info["model_shape"],
         )
         outputs = write_analysis(result, args.out or profile_dir / "attribution")
@@ -3486,6 +3853,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         base = json.loads(args.base.read_text(encoding="utf-8"))
         target = json.loads(args.target.read_text(encoding="utf-8"))
         result = compare(base, target)
+        if args.pair:
+            pairs = [(result["a"], result["b"])]
+            for left, right in args.pair:
+                pairs.append(
+                    (
+                        run_header(json.loads(left.read_text(encoding="utf-8"))),
+                        run_header(json.loads(right.read_text(encoding="utf-8"))),
+                    )
+                )
+            try:
+                result["paired_throughput"] = paired_throughput(pairs)
+            except ValueError as error:
+                parser.error(str(error))
         outputs = write_compare(result, args.out)
         print(
             json.dumps(

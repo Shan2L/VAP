@@ -16,8 +16,8 @@ from vap.agent.runtime import AGENT_MODEL
 from vap.analysis import attribution as ta
 from vap.analysis import report as ar
 from vap.server import settings
-from vap.server.artifacts import latest_log_run_dir, read_current_log_file
-from vap.server.state import get_run_state_snapshot
+from vap.server.artifacts import read_current_log_file
+from vap.server.artifacts import resolve_profile_archive_run_dir as resolve_run_dir
 
 
 def get_agent_runtime():
@@ -37,33 +37,6 @@ ATTRIBUTION_FILE_TYPES = {
 ATTRIBUTION_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}")
 
 
-def resolve_run_dir(raw_run_dir: Any) -> Path:
-    """A run directory name or path under LOGS_DIR; defaults to the current
-    or latest run."""
-    if isinstance(raw_run_dir, str) and raw_run_dir.strip():
-        candidate = Path(raw_run_dir.strip())
-        if not candidate.is_absolute():
-            candidate = settings.LOGS_DIR / candidate
-        run_dir = candidate.resolve()
-        logs_dir = settings.LOGS_DIR.resolve()
-        if (
-            run_dir == logs_dir
-            or not run_dir.is_relative_to(logs_dir)
-            or not run_dir.is_dir()
-        ):
-            raise ValueError(f"Unknown run directory: {raw_run_dir}")
-        return run_dir
-    snapshot = get_run_state_snapshot()
-    run_dir = (
-        Path(snapshot["run_dir"]).resolve()
-        if snapshot["run_dir"]
-        else latest_log_run_dir()
-    )
-    if run_dir is None:
-        raise ValueError("No run directory is available yet")
-    return run_dir
-
-
 def bounded_int_arg(
     args: dict[str, Any], name: str, default: int | None, low: int, high: int
 ) -> int | None:
@@ -79,16 +52,27 @@ def bounded_int_arg(
     return value
 
 
+def trace_signature(files: list[Path]) -> list[list[str | int]]:
+    signature = []
+    for path in files:
+        try:
+            stat = path.stat()
+        except OSError as exc:
+            raise ValueError(f"Trace unavailable during analysis: {path.name}") from exc
+        signature.append(
+            [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino]
+        )
+    return signature
+
+
 def load_cached_attribution(
     path: Path,
     layout: ta.Layout,
-    trace_files: list[Path],
+    signature: list[list[str | int]],
     topology: ta.Topology | None = None,
 ) -> dict[str, Any] | None:
     try:
-        if path.is_symlink() or path.stat().st_mtime < max(
-            trace.stat().st_mtime for trace in trace_files
-        ):
+        if path.is_symlink():
             return None
         cached = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -98,6 +82,7 @@ def load_cached_attribution(
     if (
         not isinstance(cached, dict)
         or cached.get("schema_version") != ta.SCHEMA_VERSION
+        or meta.get("trace_signature") != signature
         or cached_layout != asdict(layout)
         or (topology is not None and meta.get("topology") != asdict(topology))
     ):
@@ -128,18 +113,27 @@ def run_attribution(
         bounded_int_arg(args, "pre_comms", 1, 0, 8),
     )
     topology = ta.Topology(**info["topology"]) if info["topology"] else None
+    signature = trace_signature(trace_files)
     cached = None
     if not args.get("refresh"):
         cached = load_cached_attribution(
             run_dir / "attribution" / "attribution.json",
             layout,
-            trace_files,
+            signature,
             topology,
         )
     if cached is not None and cached.get("meta", {}).get("timeline") != timeline:
         cached = None
     result = cached or ta.analyze(trace_files, layout, topology)
+    if (
+        ta.select_trace_files(profile_dir) != (trace_files, timeline)
+        or trace_signature(trace_files) != signature
+    ):
+        raise ValueError(
+            "Trace files changed during analysis; retry after collection finishes"
+        )
     result["meta"].update(
+        trace_signature=signature,
         timeline=timeline,
         model=info["model"],
         run_dir=run_dir.name,
@@ -147,6 +141,10 @@ def run_attribution(
         concurrency=info["concurrency"],
         bench=info["bench"],
         bench_profiled=info["bench_profiled"],
+        timing_source=info["timing_source"],
+        measurement_id=info["measurement_id"],
+        workload=info["workload"],
+        deployment=info["deployment"],
         model_shape=info["model_shape"],
     )
     outputs = ta.write_analysis(result, run_dir / "attribution")
@@ -284,6 +282,7 @@ def report_stream(args: dict[str, Any]) -> Iterator[dict[str, Any]]:
         "target_run": target_dir.name,
         "comparison": ta.compare_summary(comparison, include_timeline=True),
         "notes": ar.chart_notes(page, language),
+        "conclusion": ar.measured_conclusion(data, language),
     }
     runtime = get_agent_runtime()
     agent_ready = runtime.status()["unlocked"]
@@ -334,6 +333,14 @@ def report_stream(args: dict[str, Any]) -> Iterator[dict[str, Any]]:
         }
     if source == "rules":
         narrative = ar.rule_narrative(data, language)
+    else:
+        sections = ar.split_sections(narrative)
+        title = ar.SECTIONS[language][0]
+        sections.pop(next(iter(sections)))
+        sections.pop(title, None)
+        narrative = f"## {title}\n\n{ar.measured_conclusion(data, language)}" + "".join(
+            f"\n\n## {name}\n\n{body}" for name, body in sections.items()
+        )
     report = ar.assemble(comparison, narrative, language, source, model)
     folder.mkdir(parents=True, exist_ok=True)
     md_path.write_text(report, encoding="utf-8")
