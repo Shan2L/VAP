@@ -368,22 +368,35 @@ def check_config_container_resources(payload: dict[str, Any]) -> dict[str, Any]:
                 required=True,
             )
         )
-    busy_gpus = find_busy_gpus([str(device) for device in devices])
-    checks.append(
-        {
-            "name": "GPU idle",
-            "ok": not busy_gpus,
-            "message": (
-                "GPUs already in use (VRAM used): "
-                + ", ".join(
-                    f"{node} {used / 2**30:.1f} GiB" for node, used in busy_gpus
-                )
-                if busy_gpus
-                else "Configured GPUs are idle"
-            ),
-            "path": "",
-        }
-    )
+    selected = [str(device) for device in devices]
+    distributed = payload.get("distributed_cfg") or {}
+    try:
+        busy_gpus = list(find_busy_gpus(selected))
+        if distributed.get("enable"):
+            for host in dict.fromkeys(distributed.get("worker_nodes") or []):
+                remote = find_busy_gpus(selected, host, distributed.get("sshkey_path"))
+                busy_gpus.extend((f"{host}:{node}", used) for node, used in remote)
+    except RuntimeError as exc:
+        checks.append(
+            {"name": "GPU idle", "ok": False, "message": str(exc), "path": ""}
+        )
+        busy_gpus = None
+    if busy_gpus is not None:
+        checks.append(
+            {
+                "name": "GPU idle",
+                "ok": not busy_gpus,
+                "message": (
+                    "GPUs already in use (VRAM used): "
+                    + ", ".join(
+                        f"{node} {used / 2**30:.1f} GiB" for node, used in busy_gpus
+                    )
+                    if busy_gpus
+                    else "Configured GPUs are idle"
+                ),
+                "path": "",
+            }
+        )
 
     mounts = container_cfg.get("mounts") or []
     if not isinstance(mounts, list):

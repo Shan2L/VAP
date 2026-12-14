@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -23,26 +25,66 @@ DRM_SYSFS_DIR = Path("/sys/class/drm")
 GPU_BUSY_VRAM_BYTES = 1 << 30
 
 
-def gpu_render_nodes(devices: list[str] | None) -> list[str]:
+def gpu_render_nodes(
+    devices: list[str] | None, inventory: dict | None = None
+) -> list[str]:
     nodes: list[str] = []
     for device in devices or ["/dev/dri/"]:
         path = Path(device)
         if path == Path("/dev/dri"):
-            nodes.extend(sorted(p.name for p in DRM_SYSFS_DIR.glob("renderD*")))
+            nodes.extend(
+                sorted(inventory)
+                if inventory is not None
+                else sorted(p.name for p in DRM_SYSFS_DIR.glob("renderD*"))
+            )
         elif path.parent == Path("/dev/dri"):
             nodes.append(path.name)
     return list(dict.fromkeys(nodes))
 
 
-def find_busy_gpus(devices: list[str] | None) -> list[tuple[str, int]]:
-    busy: list[tuple[str, int]] = []
-    for node in gpu_render_nodes(devices):
+def find_busy_gpus(
+    devices: list[str] | None, hostname: str | None = None, ssh_key: str | None = None
+) -> list[tuple[str, int]]:
+    inventory = None
+    if hostname:
+        from vap.clock_probe.execution.host import run_ssh_python
+
+        script = """
+import json
+from pathlib import Path
+usage = {}
+for node in Path('/sys/class/drm').glob('renderD*'):
+    try:
+        usage[node.name] = int((node / 'device/mem_info_vram_used').read_text())
+    except (OSError, ValueError):
+        usage[node.name] = None
+print(json.dumps(usage))
+"""
         try:
-            used = int(
-                (DRM_SYSFS_DIR / node / "device" / "mem_info_vram_used").read_text()
+            inventory = json.loads(run_ssh_python(hostname, script, ssh_key=ssh_key))
+            if not isinstance(inventory, dict):
+                raise ValueError("invalid GPU inventory")
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"Cannot verify GPU usage on {hostname}: {exc}") from exc
+    nodes = gpu_render_nodes(devices, inventory)
+    if not nodes:
+        raise RuntimeError(f"No GPU render nodes found on {hostname or 'local'}")
+    busy: list[tuple[str, int]] = []
+    for node in nodes:
+        try:
+            used = (
+                inventory.get(node)
+                if inventory is not None
+                else int(
+                    (DRM_SYSFS_DIR / node / "device" / "mem_info_vram_used").read_text()
+                )
             )
-        except (OSError, ValueError):
-            continue
+            if type(used) is not int or used < 0:
+                raise ValueError("invalid VRAM reading")
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"Cannot verify GPU usage on {hostname or 'local'}:{node}"
+            ) from exc
         if used > GPU_BUSY_VRAM_BYTES:
             busy.append((node, used))
     return busy

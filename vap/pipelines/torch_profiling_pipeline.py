@@ -3,6 +3,7 @@ import logging
 import os
 import shlex
 import socket
+from contextlib import ExitStack
 from typing import List
 
 from vap.clock_probe.execution.host import list_node_phc_devices
@@ -14,6 +15,7 @@ from vap.pipelines.services.clock_probe import (
     ClockProbeLifecycle,
     clock_probe_enabled,
 )
+from vap.pipelines.services.gpu_lease import gpu_lease
 from vap.pipelines.services.profiler import ProfilerLifecycle, profiler_enabled
 from vap.pipelines.services.ptp4l import Ptp4lLifecycle
 from vap.pipelines.services.ray_cluster import RayClusterLifecycle
@@ -82,8 +84,28 @@ def check_port_availability(config: VAPConfig):
         )
 
 
-def check_gpus_idle(config: VAPConfig) -> None:
-    busy = find_busy_gpus(config.container_cfg.devices)
+def check_gpus_idle(config: VAPConfig, leases: ExitStack | None = None) -> None:
+    distributed = config.distributed_cfg
+    holders = []
+    if leases is not None:
+        devices = config.container_cfg.devices
+        holders.append(leases.enter_context(gpu_lease(devices)))
+        if distributed and distributed.enable:
+            for host in dict.fromkeys(distributed.worker_nodes):
+                holders.append(
+                    leases.enter_context(
+                        gpu_lease(devices, host, distributed.sshkey_path)
+                    )
+                )
+    busy = list(find_busy_gpus(config.container_cfg.devices))
+    if distributed and distributed.enable:
+        for host in dict.fromkeys(distributed.worker_nodes):
+            remote = find_busy_gpus(
+                config.container_cfg.devices, host, distributed.sshkey_path
+            )
+            busy.extend((f"{host}:{node}", used) for node, used in remote)
+    if any(holder.poll() is not None for holder in holders):
+        raise RuntimeError("GPU reservation lost during preflight")
     if not busy:
         logger.info("Configured GPUs are idle")
         return
@@ -149,6 +171,7 @@ class TorchProfilingPipeline(Pipeline):
             self.worker_runners,
         )
         self._cleanup_started = False
+        self._pending_cleanup: list[DockerRunner] = []
 
     def create_runners(self) -> None:
         workers: List[str] = []
@@ -189,12 +212,16 @@ class TorchProfilingPipeline(Pipeline):
                 f"Model weight {self.config.model_path} is not available"
             )
         logger.info("Model weight %s is available", self.config.model_path)
-        check_gpus_idle(self.config)
-
         distributed = bool(
             self.config.distributed_cfg and self.config.distributed_cfg.enable
         )
 
+        with ExitStack() as leases:
+            check_gpus_idle(self.config, leases)
+            self._run_on_gpus(distributed)
+        self._finish_profiling(distributed)
+
+    def _run_on_gpus(self, distributed: bool) -> None:
         try:
             # 1. Start the local runner container.
             self.master_runner.start(self._container_spec())
@@ -293,6 +320,12 @@ class TorchProfilingPipeline(Pipeline):
         finally:
             self.cleanup()
 
+        if getattr(self, "_pending_cleanup", None):
+            raise RuntimeError(
+                "VAP container cleanup incomplete; see the log for affected nodes"
+            )
+
+    def _finish_profiling(self, distributed: bool) -> None:
         if not self.profiler.enabled:
             logger.info(
                 "Profiler is disabled; skipping trace post-processing and visualization"
@@ -387,6 +420,7 @@ class TorchProfilingPipeline(Pipeline):
 
     def cleanup(self) -> None:
         if getattr(self, "_cleanup_started", False):
+            self._cleanup_runners()
             return
         self._cleanup_started = True
         try:
@@ -409,9 +443,19 @@ class TorchProfilingPipeline(Pipeline):
                 self.ptp4l.cleanup()
             except Exception as exc:
                 logger.warning("Failed to clean up ptp4l sidecars: %s", exc)
-            for runner in reversed(self.worker_runners):
-                runner.cleanup()
-            self.master_runner.cleanup()
+            self._pending_cleanup = [*reversed(self.worker_runners), self.master_runner]
+            self._cleanup_runners()
+
+    def _cleanup_runners(self) -> None:
+        pending = []
+        for runner in getattr(self, "_pending_cleanup", ()):
+            try:
+                if runner.cleanup() is not False:
+                    continue
+            except Exception:
+                logger.exception("Runner cleanup failed on %s", runner.target.label)
+            pending.append(runner)
+        self._pending_cleanup = pending
 
     def _container_spec(
         self,

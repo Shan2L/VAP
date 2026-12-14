@@ -3,12 +3,15 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from test_trace_attribution import rank_trace, step_kernels, write_traces
+from vap.agent import analysis as agent_analysis
 from vap.agent import tools as agent_tools
 from vap.agent.runtime import VAPAgentRuntime
 from vap.analysis import attribution
@@ -35,10 +38,9 @@ class LayerOverlapToolTests(unittest.TestCase):
     def current_run(self, run_dir: Path) -> contextlib.ExitStack:
         snapshot = {"run_dir": str(run_dir), "started_at": None}
         stack = contextlib.ExitStack()
-        for module in (server, artifacts):
-            stack.enter_context(
-                patch.object(module, "get_run_state_snapshot", return_value=snapshot)
-            )
+        stack.enter_context(
+            patch.object(artifacts, "get_run_state_snapshot", return_value=snapshot)
+        )
         return stack
 
     def make_run(self, name: str, ranks: int, late_attention: float = 0.0) -> Path:
@@ -83,6 +85,45 @@ class LayerOverlapToolTests(unittest.TestCase):
             "/api/attribution/file?run_dir=run_tp2&name=attribution_report.md",
         )
         self.assertTrue(server.analyze_layer_overlap({"run_dir": "run_tp2"})["cached"])
+
+    def test_missing_rank_invalidates_cached_and_fresh_reports(self) -> None:
+        run = self.make_run("partial", 4)
+        config = run / "config.json"
+        data = json.loads(config.read_text())
+        data["vllm_deploy_cfg"] = {"-tp": 2, "-pp": 2}
+        config.write_text(json.dumps(data))
+        server.run_attribution(run, {})
+        next((run / "vllm-profile").glob("*rank3*")).unlink()
+        for refresh in (False, True):
+            with self.assertRaisesRegex(ValueError, "Incomplete or duplicate rank"):
+                server.run_attribution(run, {"refresh": refresh})
+
+    def test_replaced_rank_with_preserved_timestamp_invalidates_cache(self) -> None:
+        run = self.make_run("replaced", 2)
+        server.run_attribution(run, {})
+        trace = next((run / "vllm-profile").glob("*rank1*"))
+        replacement = run / "replacement"
+        shutil.copy2(trace, replacement)
+        replacement.replace(trace)
+        self.assertFalse(server.run_attribution(run, {})[2])
+        self.assertTrue(server.run_attribution(run, {})[2])
+
+    def test_cached_input_change_during_lookup_is_rejected(self) -> None:
+        run = self.make_run("racing", 2)
+        server.run_attribution(run, {})
+        trace = next((run / "vllm-profile").glob("*rank1*"))
+        original = server.load_cached_attribution
+
+        def change_after_lookup(*args):
+            cached = original(*args)
+            os.utime(trace, (1, 1))
+            return cached
+
+        with patch.object(
+            server, "load_cached_attribution", side_effect=change_after_lookup
+        ):
+            with self.assertRaisesRegex(ValueError, "changed during analysis"):
+                server.run_attribution(run, {})
 
     def test_compares_tp_sizes_against_linear_scaling(self) -> None:
         self.make_run("run_tp2", 2)
@@ -142,6 +183,20 @@ class LayerOverlapToolTests(unittest.TestCase):
         self.assertIn("#### Time per layer (µs per generated token", text)
         self.assertIn("### Kernels with the largest change", text)
         self.assertNotIn("layers", payload["runs"][0]["phases"]["decode"])
+
+    def test_agent_and_server_resolve_the_same_run(self) -> None:
+        run = self.make_run("run_tp2", 2)
+        for name in (run.name, str(run), f" {run.name} "):
+            self.assertEqual(server.resolve_run_dir(name), run)
+            trace = agent_analysis.resolve_latest_trace({"run_dir": name})
+            self.assertEqual(Path(trace["run_dir"]), run)
+        with patch.object(
+            artifacts,
+            "get_run_state_snapshot",
+            return_value={"run_dir": None, "started_at": "starting"},
+        ):
+            with self.assertRaisesRegex(ValueError, "refusing.*previous run"):
+                server.resolve_run_dir(None)
 
     def test_rejects_runs_outside_logs_and_bad_arguments(self) -> None:
         self.make_run("run_tp2", 2)
@@ -296,7 +351,8 @@ class LayerOverlapToolTests(unittest.TestCase):
             (report["type"], report["source"], report["cached"]),
             ("report", "rules", False),
         )
-        self.assertIn("B（TP2）每生成一个 token 需要", report["conclusion"])
+        self.assertIn("不判断快慢", report["conclusion"])
+        self.assertEqual(events[1]["conclusion"], report["conclusion"])
         self.assertTrue(again[-1]["cached"])
         names = [item["download_url"].rsplit("=", 1)[1] for item in report["downloads"]]
         self.assertEqual(
@@ -345,9 +401,9 @@ class LayerOverlapToolTests(unittest.TestCase):
         self.assertEqual(deltas, reply)
         report = events[-1]
         self.assertEqual(report["source"], "agent")
-        self.assertEqual(
-            report["conclusion"], "- B is slower: attention +5 µs per step."
-        )
+        self.assertIn("no speed verdict", report["conclusion"])
+        self.assertNotIn("B is slower", report["narrative"])
+        self.assertIn("| x |", report["narrative"])
         system, user = fake.prompts[0]
         self.assertIn("## Recommendations", system)
         self.assertIn('"mode":"same_gpus"', user)

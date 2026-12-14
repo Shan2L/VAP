@@ -153,25 +153,25 @@ def build_log_download(file_name: str) -> tuple[str, bytes]:
 
 
 def resolve_profile_archive_run_dir(raw_run_dir: str | None = None) -> Path:
-    if raw_run_dir:
-        run_dir = Path(raw_run_dir).resolve()
-        if not run_dir.is_dir() or not run_dir.is_relative_to(
-            settings.LOGS_DIR.resolve()
-        ):
-            raise ValueError("Invalid run directory for profile archive")
-        return run_dir
-
-    snapshot = get_run_state_snapshot()
-    run_dir = Path(snapshot["run_dir"]).resolve() if snapshot["run_dir"] else None
-    if run_dir is None and snapshot.get("started_at") is None:
-        run_dir = latest_log_run_dir()
+    """Resolve a run name or absolute path, defaulting to the current run."""
+    logs = settings.LOGS_DIR.resolve()
+    if raw_run_dir is not None and not isinstance(raw_run_dir, str):
+        raise ValueError("Expected a run directory name or path")
+    name = (raw_run_dir or "").strip()
+    if name:
+        run_dir = (logs / name).resolve()
+    else:
+        snapshot = get_run_state_snapshot()
+        run_dir = Path(snapshot["run_dir"]).resolve() if snapshot["run_dir"] else None
+        if run_dir is None and snapshot.get("started_at") is None:
+            run_dir = latest_log_run_dir()
     if run_dir is None:
         raise ValueError(
             "The current run directory has not been created; refusing to use "
             "artifacts from a previous run"
         )
-    if not run_dir.is_dir() or not run_dir.is_relative_to(settings.LOGS_DIR.resolve()):
-        raise ValueError("Invalid current run directory for profile archive")
+    if run_dir == logs or not run_dir.is_relative_to(logs) or not run_dir.is_dir():
+        raise ValueError(f"Unknown run directory: {run_dir}")
     return run_dir
 
 

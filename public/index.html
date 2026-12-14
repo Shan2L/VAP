@@ -3127,7 +3127,7 @@
           <section class="analysis-card" aria-labelledby="analysis-bridge-title">
             <div class="analysis-card-head">
               <div>
-                <h3 id="analysis-bridge-title">Why B is faster or slower</h3>
+                <h3 id="analysis-bridge-title">Profiled time breakdown</h3>
                 <p class="analysis-sub" id="analysis-bridge-sub"></p>
               </div>
             </div>
@@ -3165,8 +3165,8 @@
           <section class="analysis-card" aria-labelledby="analysis-timeline-title">
             <div class="analysis-card-head">
               <div>
-                <h3 id="analysis-timeline-title">One token on every GPU</h3>
-                <p class="analysis-sub">What each GPU does while a representative token is generated; A and B share the time axis</p>
+                <h3 id="analysis-timeline-title">One engine step across GPUs</h3>
+                <p class="analysis-sub">Representative cross-rank span, not request TPOT. A and B share the time axis.</p>
               </div>
             </div>
             <div class="token-timeline" id="analysis-timeline"></div>
@@ -4501,18 +4501,18 @@
       const kpis = [];
       const [roundText, roundClass] = versus(roundA, roundB, phase.ideal_us ?? roundA);
       kpis.push({
-        label: "Time per token",
+        label: "Profiled time per token",
         a: fmtMs(roundA),
         b: fmtMs(roundB),
         delta: roundText,
         cls: roundClass,
         share: same
-          ? "mean over the GPUs, comparable to TPOT"
+          ? "GPU estimate, not timed TPOT"
           : `B − A ${fmtSigned((roundB - roundA) / 1000, 2, " ms")} · linear scaling ${fmtMs(phase.linear_us)}`,
       });
       if (!same) {
         kpis.push({
-          label: "Speedup",
+          label: "Trace time ratio",
           a: "",
           b: `${phase.speedup?.toFixed(2)}×`,
           delta: `at best ${phase.best_speedup?.toFixed(2)}× · linear ${phase.ideal_speedup?.toFixed(2)}×`,
@@ -4620,10 +4620,9 @@
       });
       rows.push(`<div class="kind-row"><span></span><span class="kind-axis">${axisTicks(scale, position)}</span><span></span></div>`);
       document.getElementById("analysis-bridge").innerHTML = rows.join("");
-      const slower = groups[0].b > (same ? groups[0].a : groups[0].linear);
       document.getElementById("analysis-bridge-title").textContent = same
-        ? `Why B is ${slower ? "slower" : "faster"}`
-        : `Why B ${slower ? "falls short of" : "beats"} linear scaling`;
+        ? "Profiled time breakdown"
+        : "Profiled time vs linear scaling";
       document.getElementById("analysis-bridge-sub").textContent = same
         ? "Milliseconds per generated token, mean over the GPUs: the total and each kind of time, B against A"
         : `Milliseconds per generated token, mean over the GPUs, against B's ideal: compute × ${share} (more GPUs share it), `
@@ -4802,7 +4801,7 @@
         const title = document.createElement("div");
         title.className = "tl-head";
         title.innerHTML = `<strong>${escapeHtml(`${letter} · ${head.parallel}`)}</strong>`
-          + `<span>${escapeHtml(`${fmtMs(data.window_us)} for this token · ${data.steps} step${data.steps === 1 ? "" : "s"}`)}</span>`;
+          + `<span>${escapeHtml(`${fmtMs(data.window_us)} cross-rank span · ${data.steps} step${data.steps === 1 ? "" : "s"}`)}</span>`;
         block.append(title);
         for (const row of data.ranks) {
           const label = `GPU ${row.rank}${staged ? ` · S${row.stage}` : ""}`;
@@ -4824,7 +4823,7 @@
             const span = row.spans.find(([start, end]) => at >= start && at < end);
             readout.textContent = span
               ? `${letter} · ${label} at ${fmtMs(at)}: ${names[span[2]] || span[2]} from ${fmtMs(span[0])} to ${fmtMs(span[1])} (${fmtMs(span[1] - span[0])})`
-              : `${letter} · ${label} at ${fmtMs(at)}: this token is already finished`;
+              : `${letter} · ${label} at ${fmtMs(at)}: outside this window`;
           });
           block.append(lane);
         }
@@ -5095,9 +5094,9 @@
               setAnalysisStatus(event.message, "running");
             } else if (event.type === "data") {
               renderAnalysisData(event);
+              renderConclusion(event.conclusion || "", "");
             } else if (event.type === "delta") {
               analysisNarrative += event.content || "";
-              renderConclusion(conclusionFromMarkdown(analysisNarrative), "");
             } else if (event.type === "notice") {
               setAnalysisNotice(event.message);
             } else if (event.type === "report") {
@@ -6121,9 +6120,10 @@
           title: "GPUs Are Idle",
           detail: "Check that no other process holds VRAM on the configured GPUs",
           run: async () => {
-            const data = await getResourceChecks();
+            const data = await getContainerResources();
             assertResourcePayload(data);
             const gpuChecks = (data.checks || []).filter((check) => check.name === "GPU idle");
+            assertTruthy(gpuChecks.length, "GPU usage could not be verified");
             assertChecksOk(gpuChecks);
             return gpuChecks.map((check) => check.message).join("; ");
           },

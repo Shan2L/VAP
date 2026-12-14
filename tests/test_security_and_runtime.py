@@ -716,6 +716,44 @@ class ServerAuthorizationTests(unittest.TestCase):
         finally:
             server_settings.RUN_START_LOCK.release()
 
+    def test_web_run_stays_bound_to_the_launched_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "config.json"
+            cfg.write_text(json.dumps({"run_name": "web"}))
+            with (
+                patch.object(server_settings, "LOGS_DIR", root),
+                patch.dict(server_settings.RUN_STATE, running=False, process=None),
+                patch.object(server_state, "persist_active_run_locked"),
+                patch.object(server_state, "clear_active_run_record"),
+                patch.object(server_state.threading, "Thread"),
+                patch.object(server_state.subprocess, "Popen") as launch,
+            ):
+                snapshot = server_state.start_vap_run(cfg)
+                argv = launch.call_args.args[0]
+                assigned = argv[argv.index("--web-run-name") + 1]
+                self.assertEqual(Path(snapshot["run_dir"]), root / assigned)
+                with (
+                    patch.object(main, "load_config"),
+                    patch.object(main, "setup_logging"),
+                    patch.object(main, "TorchProfilingPipeline"),
+                ):
+                    main.run(
+                        types.SimpleNamespace(
+                            config=str(cfg),
+                            visualization_host="localhost",
+                            web_run_name=assigned,
+                        ),
+                        str(root),
+                    )
+                self.assertTrue((root / assigned / "config.json").is_file())
+                (root / "newer-cli-run").mkdir()
+                process = launch.return_value
+                process.stdout = None
+                process.poll.return_value = 0
+                server_state.monitor_run_process(process)
+                self.assertEqual(server_settings.RUN_STATE["run_dir"], root / assigned)
+
     def test_stop_request_is_remembered_during_startup(self) -> None:
         with patch.dict(
             server_settings.RUN_STATE,
@@ -1132,6 +1170,26 @@ class RuntimeAndCliTests(unittest.TestCase):
         self.assertRegex(names["custom"], r"^\d{8}_\d{6}_baseline_tp2pp2$")
         self.assertRegex(names["empty"], r"^\d{8}_\d{6}$")
 
+    def test_same_second_cli_runs_get_distinct_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "config.json"
+            cfg.write_text(json.dumps({"run_name": "bench"}))
+            args = types.SimpleNamespace(
+                config=str(cfg), visualization_host="localhost"
+            )
+            with (
+                patch.object(main, "datetime") as clock,
+                patch.object(main, "load_config"),
+                patch.object(main, "setup_logging"),
+                patch.object(main, "TorchProfilingPipeline") as pipeline,
+            ):
+                clock.now.return_value.strftime.return_value = "20261214_123456"
+                main.run(args, str(root / "logs"))
+                main.run(args, str(root / "logs"))
+            self.assertEqual(len(list((root / "logs").glob("*_bench/config.json"))), 2)
+            self.assertEqual(len({call.args[2] for call in pipeline.call_args_list}), 2)
+
     def test_run_name_fills_in_the_parallel_layout_and_rejects_unsafe_names(
         self,
     ) -> None:
@@ -1187,6 +1245,26 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline.ptp4l.cleanup.assert_called_once()
         pipeline.master_runner.cleanup.assert_called_once()
         pipeline.worker_runners[0].cleanup.assert_called_once()
+
+    def test_pipeline_retries_only_the_failed_worker(self) -> None:
+        pipeline = torch_pipeline.TorchProfilingPipeline.__new__(
+            torch_pipeline.TorchProfilingPipeline
+        )
+        pipeline.clock_probe = Mock(active=False)
+        pipeline.ptp4l = Mock()
+        pipeline.profiler = Mock(active=False)
+        pipeline._vllm_process = None
+        pipeline.ray_cluster = Mock(processes=[])
+        worker = Mock()
+        worker.cleanup.side_effect = [False, True]
+        pipeline.worker_runners = [worker]
+        pipeline.master_runner = Mock()
+        pipeline.cleanup()
+        pipeline.master_runner.cleanup.assert_called_once()
+        pipeline.cleanup()
+        pipeline.cleanup()
+        self.assertEqual(worker.cleanup.call_count, 2)
+        pipeline.master_runner.cleanup.assert_called_once()
 
     def test_pipeline_cleanup_stops_containers_if_services_fail(self) -> None:
         pipeline = torch_pipeline.TorchProfilingPipeline.__new__(
@@ -1325,6 +1403,62 @@ class RuntimeAndCliTests(unittest.TestCase):
                     validation.find_busy_gpus(["/dev/kfd", "/dev/dri/"]),
                     [("renderD129", 30 << 30)],
                 )
+
+    def test_gpu_lease_conflict_disjoint_cards_and_partial_rollback(self) -> None:
+        first, second = "/dev/dri/renderD9001", "/dev/dri/renderD9002"
+        with torch_pipeline.gpu_lease([second]):
+            with self.assertRaisesRegex(RuntimeError, "renderD9002 is reserved"):
+                with torch_pipeline.gpu_lease([first, second]):
+                    self.fail("overlapping reservation granted")
+            with torch_pipeline.gpu_lease([first]) as holder:
+                self.assertIsNone(holder.poll())
+        with torch_pipeline.gpu_lease([first, second]) as holder:
+            self.assertIsNone(holder.poll())
+
+    def test_gpu_lease_released_on_worker_preflight_failure(self) -> None:
+        parsed = Mock()
+        parsed.container_cfg.devices = ["/dev/dri/renderD9003"]
+        parsed.distributed_cfg.worker_nodes = ["worker"]
+        with patch(
+            "vap.pipelines.services.gpu_lease.ssh_command",
+            side_effect=RuntimeError("worker offline"),
+        ):
+            with (
+                self.assertRaisesRegex(RuntimeError, "worker offline"),
+                torch_pipeline.ExitStack() as leases,
+            ):
+                torch_pipeline.check_gpus_idle(parsed, leases)
+        with torch_pipeline.gpu_lease(parsed.container_cfg.devices) as holder:
+            self.assertIsNone(holder.poll())
+
+    def test_worker_gpu_inventory_is_required(self) -> None:
+        devices = ["/dev/dri/renderD128"]
+        with patch("vap.clock_probe.execution.host.run_ssh_python") as probe:
+            probe.return_value = '{"renderD128": 2147483648}'
+            self.assertEqual(
+                validation.find_busy_gpus(devices, "worker"), [("renderD128", 2 << 30)]
+            )
+            for response in ("{}", "null", '{"renderD128": null}', "invalid"):
+                probe.return_value = response
+                with self.assertRaisesRegex(RuntimeError, "worker"):
+                    validation.find_busy_gpus(devices, "worker")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(validation, "DRM_SYSFS_DIR", Path(tmp)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "renderD128"):
+                validation.find_busy_gpus(devices)
+
+    def test_run_refuses_busy_worker_before_launch(self) -> None:
+        parsed = Mock()
+        parsed.distributed_cfg.worker_nodes = ["worker"]
+        with patch.object(
+            torch_pipeline,
+            "find_busy_gpus",
+            side_effect=[[], [("renderD128", 2 << 30)]],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "worker:renderD128"):
+                torch_pipeline.check_gpus_idle(parsed)
 
     def test_run_refuses_busy_gpus(self) -> None:
         parsed = config.VAPConfig.model_validate(example_payload())
