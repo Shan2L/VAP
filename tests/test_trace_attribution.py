@@ -15,9 +15,12 @@ from vap.analysis.attribution import (
     analyze,
     classify_kernel,
     compare,
+    compare_findings,
     find_trace_files,
     pp_partition,
+    profiler_slowdown,
     render_compare_markdown,
+    run_model_info,
     select_trace_files,
     step_phase,
     steps_per_round,
@@ -46,15 +49,22 @@ def step_kernels(late_attention: float = 0.0, post_comm=(110.0, 115.0)):
 
 
 def rank_trace(
-    rank: int, kernels, extra_stream=(), steps: int = 3, gpu_skew: float = 0.0
+    rank: int,
+    kernels,
+    extra_stream=(),
+    steps: int = 3,
+    gpu_skew: float = 0.0,
+    delay_before: dict[int, float] | None = None,
 ) -> dict:
-    """Absolute GPU time of step s is 1000 + 120 s us; each rank has its own
-    baseTimeNanoseconds, so its relative ts differ by the base offset."""
+    """Absolute GPU time of step s is 1000 + 120 s us (plus delay_before of
+    every step up to s); each rank has its own baseTimeNanoseconds, so its
+    relative ts differ by the base offset."""
     base_ns = BASE_NS + rank * 2_000_000
     shift = -rank * 2000.0
     events = []
     for step in range(steps):
-        gpu_t0 = 1000.0 + STEP_US * step + shift
+        delay = sum(v for k, v in (delay_before or {}).items() if k <= step)
+        gpu_t0 = 1000.0 + STEP_US * step + shift + delay
         cpu_t0 = gpu_t0 - 500.0
         events.append(
             {
@@ -375,6 +385,78 @@ class TraceAttributionTests(unittest.TestCase):
         self.assertGreater(quality["causality_violations_over_tolerance"], 0)
         texts = [item["text"] for item in analysis_findings(result)]
         self.assertTrue(any("still differ by up to 30.0" in text for text in texts))
+
+    def test_one_long_decode_step_is_dropped_not_averaged(self) -> None:
+        # Step 1 ends 1000 us late on both ranks: 1120 us vs 120 us for the rest.
+        delay = {2: 1000.0}
+        result = self.analyze_traces(
+            [
+                rank_trace(0, step_kernels(), steps=6, delay_before=delay),
+                rank_trace(1, step_kernels(), steps=6, delay_before=delay),
+            ]
+        )
+        decode = result["phases"]["decode"]
+        self.assertEqual(
+            result["quality"]["outlier_steps"],
+            [{"phase": "decode", "wall_us": 1120.0, "phase_median_us": 120.0}],
+        )
+        self.assertEqual(decode["steps"], 4)
+        self.assertEqual(decode["step_us_series"], [120.0] * 4)
+        self.assertAlmostEqual(sum(decode["mean"][STEP_KEY].values()), 120.0)
+        texts = [item["text"] for item in analysis_findings(result)]
+        self.assertTrue(any("One decode step took 1.12 ms" in text for text in texts))
+
+    def test_steady_decode_steps_are_all_kept(self) -> None:
+        result = self.analyze_traces(
+            [rank_trace(0, step_kernels(), steps=6), rank_trace(1, step_kernels(), steps=6)]
+        )
+        self.assertEqual(result["quality"]["outlier_steps"], [])
+        self.assertEqual(result["phases"]["decode"]["steps"], 5)
+
+    def test_reads_the_timed_and_the_profiled_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            for name, speed in (("vllm_bench.log", 627.95), ("vllm_bench_profile.log", 574.75)):
+                (run / name).write_text(
+                    f"Output token throughput (tok/s):         {speed}\n"
+                    "Mean TPOT (ms):                          92.18\n",
+                    encoding="utf-8",
+                )
+            info = run_model_info(run)
+        self.assertEqual(info["bench"]["output_tok_s"], 627.95)
+        self.assertEqual(info["bench_profiled"]["output_tok_s"], 574.75)
+        self.assertAlmostEqual(
+            profiler_slowdown(
+                {"bench": info["bench"], "bench_profiled": info["bench_profiled"]}
+            ),
+            1 - 574.75 / 627.95,
+        )
+        self.assertIsNone(profiler_slowdown({"bench": info["bench"]}))
+
+    def test_comparison_takes_speed_from_the_timed_benchmark(self) -> None:
+        # The trace says B is slower; the timed benchmark says it is faster.
+        base = scaling_run(4, {"gemm": 80})
+        target = scaling_run(4, {"gemm": 160})
+        base["meta"].update(
+            bench={"output_tok_s": 590.50, "tpot_ms_mean": 95.89},
+            bench_profiled={"output_tok_s": 592.24},
+        )
+        target["meta"].update(
+            bench={"output_tok_s": 627.95, "tpot_ms_mean": 92.18},
+            bench_profiled={"output_tok_s": 574.75},
+        )
+        findings = compare_findings(compare(base, target))
+        self.assertEqual(findings[0]["kind"], "speed")
+        self.assertIn("627.95 vs A (TP4) 590.50 output tok/s, +6.3%", findings[0]["text"])
+        warnings = [item for item in findings if item["severity"] == "warning"]
+        # Only B's profiler slowdown (8.5%) is over the 5% tolerance.
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("In B the profiled benchmark ran 8.5% slower", warnings[0]["text"])
+        headline = next(item for item in findings if item["kind"] == "headline")
+        self.assertIn("in the profiled trace", headline["text"])
+        self.assertNotIn("B is slower", headline["text"])
+        report = render_compare_markdown(compare(base, target))
+        self.assertIn("| Profiler slowdown | -0.3% | 8.5% |", report)
 
     def test_markdown_report_has_findings_quality_and_every_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

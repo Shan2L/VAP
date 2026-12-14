@@ -146,6 +146,7 @@ def run_attribution(
         trace_dir=str(profile_dir),
         concurrency=info["concurrency"],
         bench=info["bench"],
+        bench_profiled=info["bench_profiled"],
         model_shape=info["model_shape"],
     )
     outputs = ta.write_analysis(result, run_dir / "attribution")

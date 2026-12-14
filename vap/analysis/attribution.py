@@ -29,7 +29,13 @@ from typing import Any, Sequence
 from vap.config import parallel_sizes
 from vap.postprocess.fuse import load_trace
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+# A decode step this many times longer than the phase median (warm-up, a
+# profiler flush) is dropped: one such step can double a mean of a dozen.
+OUTLIER_STEP_FACTOR = 3.0
+# The profiled benchmark may run this much slower than the timed one before
+# trace-based speed is flagged as distorted by the profiler.
+PROFILER_SLOWDOWN_TOLERANCE = 0.05
 TIMELINE_BINS = 1200
 HIDING = ("gemm", "attention", "other")
 COMPUTE = (*HIDING, "memcpy")
@@ -905,6 +911,27 @@ def derived_metrics(values: dict[str, float]) -> dict[str, float | None]:
     }
 
 
+def _group_wall(group: Sequence[Step]) -> float:
+    return statistics.fmean(step.end - step.start for step in group)
+
+
+def outlier_steps(complete: Sequence[Sequence[Step]]) -> dict[int, float]:
+    """Decode steps longer than OUTLIER_STEP_FACTOR x the decode median, by
+    index into complete, with that median. Prefill steps differ by batch
+    size and are kept."""
+    decode = [
+        (index, _group_wall(group))
+        for index, group in enumerate(complete)
+        if group[0].phase == "decode"
+    ]
+    if len(decode) < 3:
+        return {}
+    median = statistics.median(wall for _, wall in decode)
+    return {
+        index: median for index, wall in decode if wall > OUTLIER_STEP_FACTOR * median
+    }
+
+
 def _mean(samples: Sequence[dict[str, float]]) -> dict[str, float]:
     return {
         category: statistics.fmean(sample[category] for sample in samples)
@@ -1047,6 +1074,8 @@ def analyze(
     alignment = align_clocks(ranks)
     groups, shifts = match_steps(ranks)
     complete = [group for group in groups if all(step.complete for step in group)]
+    outliers = outlier_steps(complete)
+    kept = [group for index, group in enumerate(complete) if index not in outliers]
 
     typical: dict[int, int] = {}
     for stage in range(engine.pp):
@@ -1083,7 +1112,7 @@ def analyze(
     )
     step_series: dict[str, list[float]] = defaultdict(list)
     counts = Counter(incomplete_steps=len(groups) - len(complete))
-    for group in complete:
+    for group in kept:
         phase = group[0].phase
         step_names[phase][group[0].name] += 1
         sequences[phase].append(step_sequences(group[0].name))
@@ -1180,7 +1209,7 @@ def analyze(
         step_series[phase].append(statistics.fmean(rank_totals))
 
     by_phase: dict[str, list[Sequence[Step]]] = defaultdict(list)
-    for group in complete:
+    for group in kept:
         by_phase[group[0].phase].append(group)
     stage_of = {rank.rank: engine.stage(rank.rank) for rank in ranks}
     order = [label for plan in plans for label in plan.labels()]
@@ -1313,6 +1342,14 @@ def analyze(
             },
             "step_shift_vs_rank0": {str(rank): shift for rank, shift in shifts.items()},
             "matched_steps": len(groups),
+            "outlier_steps": [
+                {
+                    "phase": complete[index][0].phase,
+                    "wall_us": round(_group_wall(complete[index]), 1),
+                    "phase_median_us": round(median, 1),
+                }
+                for index, median in sorted(outliers.items())
+            ],
             "unanchored_steps": {
                 str(rank.rank): rank.unanchored_steps for rank in ranks
             },
@@ -1408,7 +1445,33 @@ def run_header(result: dict[str, Any]) -> dict[str, Any]:
         "gpus": meta.get("gpus") or meta["world_size"],
         "concurrency": meta.get("concurrency"),
         "bench": meta.get("bench") or {},
+        "bench_profiled": meta.get("bench_profiled") or {},
     }
+
+
+def profiler_slowdown(header: dict[str, Any]) -> float | None:
+    """How much slower the profiled benchmark ran than the timed one (output
+    throughput), e.g. 0.085 for 8.5%; None without both benchmarks."""
+    timed = (header.get("bench") or {}).get("output_tok_s")
+    profiled = (header.get("bench_profiled") or {}).get("output_tok_s")
+    if not timed or not profiled:
+        return None
+    return 1 - profiled / timed
+
+
+def _profiler_text(header: dict[str, Any], label: str = "") -> str | None:
+    slowdown = profiler_slowdown(header)
+    if slowdown is None or abs(slowdown) <= PROFILER_SLOWDOWN_TOLERANCE:
+        return None
+    timed = header["bench"]["output_tok_s"]
+    profiled = header["bench_profiled"]["output_tok_s"]
+    return (
+        f"{label}the profiled benchmark ran {abs(slowdown):.1%} "
+        f"{'slower' if slowdown > 0 else 'faster'} than the timed one "
+        f"({profiled:.2f} vs {timed:.2f} output tok/s): the profiler changed this run's "
+        "behaviour, so trace times show where the time goes but not how fast the run is; "
+        "take speed from the timed benchmark."
+    )
 
 
 def steps_per_round(result: dict[str, Any], phase: str) -> float:
@@ -1887,6 +1950,16 @@ def analysis_findings(result: dict[str, Any]) -> list[dict[str, str]]:
                     f"{label} {totals[label]:.0f} µs" for label in outliers[:6]
                 )
             add("finding", text + ".")
+    distortion = _profiler_text(run_header(result), "Profiler: ")
+    if distortion:
+        add("warning", distortion)
+    for item in quality.get("outlier_steps") or []:
+        add(
+            "warning",
+            f"One {item['phase']} step took {_ms(item['wall_us'])}, more than "
+            f"{OUTLIER_STEP_FACTOR:.0f}x the phase median {_ms(item['phase_median_us'])}; "
+            "it is left out of every number above.",
+        )
     if quality.get("causality_violations_over_tolerance"):
         add(
             "warning",
@@ -1921,8 +1994,23 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
     same = result["mode"] == "same_gpus"
     findings: list[dict[str, str]] = []
 
-    def add(kind: str, text: str) -> None:
-        findings.append({"severity": "finding", "kind": kind, "text": text})
+    def add(kind: str, text: str, severity: str = "finding") -> None:
+        findings.append({"severity": severity, "kind": kind, "text": text})
+
+    speed_a, speed_b = a["bench"].get("output_tok_s"), b["bench"].get("output_tok_s")
+    if speed_a and speed_b:
+        text = (
+            f"Timed benchmark (profiler off): B ({b['parallel']}) {speed_b:.2f} vs A ({a['parallel']}) "
+            f"{speed_a:.2f} output tok/s, {speed_b / speed_a - 1:+.1%}"
+        )
+        tpot_a, tpot_b = a["bench"].get("tpot_ms_mean"), b["bench"].get("tpot_ms_mean")
+        if tpot_a and tpot_b:
+            text += f"; mean TPOT {tpot_b:.2f} vs {tpot_a:.2f} ms"
+        add("speed", text + ". This is the speed verdict; the trace numbers below explain it.")
+    for header, label in ((a, "A"), (b, "B")):
+        distortion = _profiler_text(header, f"In {label} ")
+        if distortion:
+            add("profiler", distortion, "warning")
 
     for phase, data in result["phases"].items():
         total_a, total_b = data["round_us"]["a"], data["round_us"]["b"]
@@ -1931,8 +2019,8 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
         if same:
             delta = total_b - total_a
             text = (
-                f"{phase}: B ({b['parallel']}) needs {_ms(total_b)} per generated token vs A ({a['parallel']}) "
-                f"{_ms(total_a)}: {delta / total_a:+.1%}, B is {'slower' if delta > 0 else 'faster'}"
+                f"{phase}: in the profiled trace B ({b['parallel']}) needs {_ms(total_b)} per generated token vs "
+                f"A ({a['parallel']}) {_ms(total_a)}: {delta / total_a:+.1%}"
             )
         else:
             text = (
@@ -2189,11 +2277,11 @@ _BENCH_FIELDS = {
 }
 
 
-def bench_metrics(run_dir: Path) -> dict[str, float]:
+def bench_metrics(run_dir: Path, name: str = "vllm_bench.log") -> dict[str, float]:
     try:
-        text = (run_dir / "vllm_bench.log").read_text(
-            encoding="utf-8", errors="replace"
-        )[-200_000:]
+        text = (run_dir / name).read_text(encoding="utf-8", errors="replace")[
+            -200_000:
+        ]
     except OSError:
         return {}
     metrics = {}
@@ -2220,6 +2308,7 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         "model_shape": None,
         "concurrency": None,
         "bench": bench_metrics(run_dir),
+        "bench_profiled": bench_metrics(run_dir, "vllm_bench_profile.log"),
     }
     try:
         config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
@@ -2437,6 +2526,14 @@ def _quality_rows(result: dict[str, Any]) -> list[tuple[str, Any]]:
         ),
         ("Steps matched across ranks", quality["matched_steps"]),
         ("Incomplete steps dropped", quality.get("incomplete_steps", 0)),
+        (
+            "Outlier steps dropped",
+            ", ".join(
+                f"{item['phase']} {_ms(item['wall_us'])}"
+                for item in quality.get("outlier_steps") or []
+            )
+            or 0,
+        ),
         ("Clock alignment", quality["alignment"]["method"]),
         (
             "Residual clock offset (max)",
@@ -2569,6 +2666,7 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
         ("ttft_ms_mean", "Bench mean TTFT ms"),
         ("output_tok_s", "Bench output tok/s"),
     )
+    slowdown_a, slowdown_b = profiler_slowdown(a), profiler_slowdown(b)
     lines += _md_table(
         ["", "A", "B"],
         [
@@ -2579,6 +2677,16 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
             *(
                 (label, a["bench"].get(key), b["bench"].get(key))
                 for key, label in bench_keys
+            ),
+            (
+                "Profiled bench output tok/s",
+                a["bench_profiled"].get("output_tok_s"),
+                b["bench_profiled"].get("output_tok_s"),
+            ),
+            (
+                "Profiler slowdown",
+                _pct(slowdown_a) if slowdown_a is not None else None,
+                _pct(slowdown_b) if slowdown_b is not None else None,
             ),
         ],
     )
@@ -3171,11 +3279,13 @@ def agent_summary(
         "layout": meta["layout"],
         "concurrency": meta.get("concurrency"),
         "bench": meta.get("bench"),
+        "bench_profiled": meta.get("bench_profiled"),
         "quality": {
             key: quality.get(key, 0)
             for key in (
                 "matched_steps",
                 "incomplete_steps",
+                "outlier_steps",
                 "expected_markers_per_step",
                 "markers_per_step",
                 "residual_clock_offset_us_max_abs",
@@ -3368,6 +3478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             model=info["model"],
             concurrency=info["concurrency"],
             bench=info["bench"],
+            bench_profiled=info["bench_profiled"],
             model_shape=info["model_shape"],
         )
         outputs = write_analysis(result, args.out or profile_dir / "attribution")
