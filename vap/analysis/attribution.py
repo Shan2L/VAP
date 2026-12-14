@@ -648,10 +648,22 @@ def match_collectives(
     return waits, records, end_offsets
 
 
+def spilled_pp(steps: Sequence[Step]) -> dict[int, list[Kernel]]:
+    """Pipeline kernels still running when a later step starts, by id(step)."""
+    carried: dict[int, list[Kernel]] = {}
+    pending: list[Kernel] = []
+    for step in steps:
+        pending = [kernel for kernel in pending if kernel.end > step.start]
+        carried[id(step)] = pending
+        pending = pending + [k for k in step.comms if k.dim == "pp"]
+    return carried
+
+
 def step_intervals(
     step: Step,
     waits: dict[int, float],
     pp_floor: dict[tuple[str, tuple[int, ...] | None], float],
+    carried: Sequence[Kernel] = (),
 ) -> list[tuple[float, float, str]]:
     intervals: list[tuple[float, float, str]] = []
     computing = [kernel for kernel in step.kernels if kernel.kind in HIDING]
@@ -660,6 +672,17 @@ def step_intervals(
         if computing
         else (step.end, step.end)
     )
+    # A pipeline kernel launched in an earlier step keeps spinning into this one.
+    for kernel in carried:
+        xfer = min(kernel.duration, pp_floor.get(pp_key(kernel), kernel.duration))
+        low, high = max(kernel.start, step.start), min(kernel.end, step.end)
+        split = kernel.end - xfer
+        for start, end, kind in (
+            (low, min(high, split), "pp_wait"),
+            (max(low, split), high, "pp_xfer"),
+        ):
+            if end > start:
+                intervals.append((start, end, kind))
     for kernel in step.kernels:
         if kernel.kind != "comm":
             intervals.append((kernel.start, kernel.end, kernel.kind))
@@ -814,6 +837,7 @@ def _token_timeline(
     ranks: Sequence[RankTrace],
     engine: Topology,
     pp_floor: dict[tuple[str, tuple[int, ...] | None], float],
+    spilled: dict[int, dict[int, list[Kernel]]],
 ) -> dict[str, Any] | None:
     """The window of `engine.pp` consecutive steps (one token for a full
     pipeline) whose length is closest to the median, for every rank."""
@@ -834,7 +858,11 @@ def _token_timeline(
     for group in windows[chosen]:
         waits = match_collectives(group, ranks, engine)[0]
         for rank, step in zip(ranks, group):
-            intervals[rank.rank].extend(step_intervals(step, waits, pp_floor))
+            intervals[rank.rank].extend(
+                step_intervals(
+                    step, waits, pp_floor, spilled[rank.rank][id(step)]
+                )
+            )
     return {
         "window_us": round(high - low, 1),
         "steps": size,
@@ -1040,6 +1068,8 @@ def analyze(
                     key = pp_key(kernel)
                     pp_floor[key] = min(pp_floor.get(key, math.inf), kernel.duration)
 
+    spilled = {rank.rank: spilled_pp(rank.steps) for rank in ranks}
+
     samples: dict[str, dict[str, dict[int, list[dict[str, float]]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(list))
     )
@@ -1081,7 +1111,11 @@ def analyze(
                 for kernel in step.comms
             ):
                 counts["comm_count_mismatch_rank_steps"] += 1
-            intervals = step_intervals(step, waits, pp_floor)
+            carried = spilled[rank.rank][id(step)]
+            counts["pp_wait_carried_us"] += sum(
+                min(kernel.end, step.end) - step.start for kernel in carried
+            )
+            intervals = step_intervals(step, waits, pp_floor, carried)
             step_total = dict.fromkeys(CATEGORIES, 0.0)
             for label, low, high in zip(labels, bounds, bounds[1:]):
                 values = attribute_interval(intervals, low, high)
@@ -1197,7 +1231,9 @@ def analyze(
             "collectives": _collective_summary(collectives[phase], rank_steps),
             "kernels": _phase_kernels(phase_kernels[phase], rank_steps),
             "step_us_series": [round(value, 1) for value in step_series[phase]],
-            "token_timeline": _token_timeline(by_phase[phase], ranks, engine, pp_floor),
+            "token_timeline": _token_timeline(
+                by_phase[phase], ranks, engine, pp_floor, spilled
+            ),
         }
 
     all_records = [record for records in collectives.values() for record in records]
@@ -2421,6 +2457,10 @@ def _quality_rows(result: dict[str, Any]) -> list[tuple[str, Any]]:
             quality.get("causality_violations_over_tolerance", 0),
         ),
         (
+            "Pipeline wait carried into later steps",
+            _ms(quality.get("pp_wait_carried_us", 0.0)),
+        ),
+        (
             "Comm on its own stream",
             quality.get("streams", {}).get("comm_on_separate_stream"),
         ),
@@ -3142,6 +3182,7 @@ def agent_summary(
                 "causality_violations_over_tolerance",
                 "comm_count_mismatch_rank_steps",
                 "unsegmented_rank_steps",
+                "pp_wait_carried_us",
             )
         }
         | {"alignment": quality["alignment"]["method"]},

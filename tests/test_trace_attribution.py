@@ -164,7 +164,7 @@ def pipeline_run() -> dict:
     }
 
 
-def pp_trace(rank: int, stage: int, steps: int = 3) -> dict:
+def pp_trace(rank: int, stage: int, steps: int = 3, override=None) -> dict:
     """TP1 x PP2: stage 0 computes 0-60 us then waits for stage 1's sampled
     tokens on a receive (stream 3) until 100; stage 1 receives (2 us), computes
     10-100 and broadcasts the tokens (2 us)."""
@@ -183,7 +183,8 @@ def pp_trace(rank: int, stage: int, steps: int = 3) -> dict:
             (70.0, 96.0, "sampler_kernel", 1, None),
             (96.0, 98.0, "ncclDevKernel_Generic_4", 3, "broadcast"),
         ]
-    trace = rank_trace(rank, [])
+    kernels = override or kernels
+    trace = rank_trace(rank, [], steps=steps)
     events = [
         event for event in trace["traceEvents"] if event["cat"] == "user_annotation"
     ]
@@ -453,6 +454,52 @@ class TraceAttributionTests(unittest.TestCase):
             self.assertAlmostEqual(sum(values.values()), 100.0)
         texts = [item["text"] for item in analysis_findings(result)]
         self.assertTrue(any("stage 1 is the bottleneck" in text for text in texts))
+
+    def analyze_pp(self, traces) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_traces(Path(tmp), traces)
+            return analyze(
+                find_trace_files(Path(tmp)),
+                Layout(num_layers=2),
+                Topology(tp=1, pp=2),
+            )
+
+    def test_pipeline_wait_spilling_into_the_next_step_is_a_bubble(self) -> None:
+        # Stage 0's broadcast starts at 90 us and spins until 190 us: past its
+        # step's end at 100 us, while the compute stream is idle.
+        spilling = [
+            (0.0, 30.0, "Cijk_gemm_s0", 1, None),
+            (30.0, 60.0, "kernel_unified_attention_2d", 1, None),
+            (90.0, 190.0, "ncclDevKernel_Generic_4", 3, "broadcast"),
+        ]
+        result = self.analyze_pp(
+            [pp_trace(0, 0, 5, spilling), pp_trace(1, 1, 5)]
+        )
+        stage0 = result["phases"]["decode"]["per_rank"][STEP_KEY]["0"]
+        # Four complete steps. The first has nothing to carry and idles 60-90
+        # us. In the others 60-88 us is a bubble, 88-90 us the transfer tail
+        # and the step's own wait fills 90-100 us.
+        self.assertCategories(
+            stage0,
+            {
+                "gemm": 30,
+                "attention": 30,
+                "pp_xfer": 1.5,
+                "bubble": (10 + 3 * 38) / 4,
+                "idle": 7.5,
+            },
+        )
+        # Three carried kernels cover 100-190 us of their step.
+        self.assertAlmostEqual(result["quality"]["pp_wait_carried_us"], 270.0)
+
+    def test_pipeline_wait_inside_its_own_step_carries_nothing(self) -> None:
+        result = self.analyze_pp([pp_trace(0, 0), pp_trace(1, 1)])
+        stage0 = result["phases"]["decode"]["per_rank"][STEP_KEY]["0"]
+        self.assertCategories(
+            stage0,
+            {"gemm": 30, "attention": 30, "pp_xfer": 4, "bubble": 34, "idle": 2},
+        )
+        self.assertEqual(result["quality"]["pp_wait_carried_us"], 0)
 
     def test_layers_count_with_their_share_of_the_token(self) -> None:
         comparison = compare(pipeline_run(), pipeline_run())
