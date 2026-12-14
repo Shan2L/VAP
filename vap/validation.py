@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
 from typing import Any
 
-from config import TORCH_PROFILER_DIR, VAPConfig
+from .config import (
+    PARALLEL_SIZE_ALIASES,
+    TORCH_PROFILER_DIR,
+    VAPConfig,
+    expand_run_name,
+    is_legacy_distributed_cfg,
+)
 
 SHELL_UNSAFE_PATTERN = re.compile(r"[\n\r;&|`$<>]")
 ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -45,7 +52,11 @@ def validate_config_payload(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         config = VAPConfig.model_validate(payload)
         errors = validate_runtime_config(config)
-        warnings = build_security_warnings(config)
+        warnings = (
+            build_legacy_config_warnings(payload)
+            + build_security_warnings(config)
+            + build_profiler_warnings(config)
+        )
         if errors:
             return {
                 "valid": False,
@@ -136,7 +147,9 @@ def validate_runtime_config(config: VAPConfig) -> list[dict[str, str]]:
             }
         )
 
-    if not is_valid_port(config.profiler_cfg.tensorboard_port):
+    if config.profiler_cfg.enable and not is_valid_port(
+        config.profiler_cfg.tensorboard_port
+    ):
         errors.append(
             {
                 "path": "profiler_cfg.tensorboard_port",
@@ -144,12 +157,45 @@ def validate_runtime_config(config: VAPConfig) -> list[dict[str, str]]:
             }
         )
 
+    clock_probe = config.clock_probe_cfg
+    distributed = config.distributed_cfg
+    if distributed is not None and distributed.enable:
+        if not distributed.worker_nodes:
+            errors.append(
+                {
+                    "path": "distributed_cfg.worker_nodes",
+                    "message": "Distributed mode requires at least one worker",
+                }
+            )
+        if len(set(distributed.worker_nodes)) != len(distributed.worker_nodes):
+            errors.append(
+                {
+                    "path": "distributed_cfg.worker_nodes",
+                    "message": "Worker nodes must be unique",
+                }
+            )
+    if clock_probe.enabled and not (distributed and distributed.enable):
+        errors.append(
+            {
+                "path": "clock_probe_cfg.enabled",
+                "message": "Clock probing requires distributed_cfg.enable=true",
+            }
+        )
     local_vllm_port = (
         deploy_port
         if is_valid_port(deploy_port) and deploy_port == bench_port
         else None
     )
     errors.extend(validate_local_service_port_conflicts(config, local_vllm_port))
+    try:
+        config.parallel_world_size
+    except (TypeError, ValueError) as exc:
+        errors.append(
+            {
+                "path": "vllm_deploy_cfg.parallel_sizes",
+                "message": str(exc),
+            }
+        )
     errors.extend(validate_tensor_parallel_devices(config))
     errors.extend(validate_risky_config(config))
     return errors
@@ -159,13 +205,32 @@ def validate_local_service_port_conflicts(
     config: VAPConfig,
     local_vllm_port: int | None,
 ) -> list[dict[str, str]]:
-    ports = [
-        (
-            "profiler_cfg.tensorboard_port",
-            "TensorBoard port",
-            config.profiler_cfg.tensorboard_port,
-        ),
-    ]
+    ports = []
+    if config.profiler_cfg.enable:
+        ports.append(
+            (
+                "profiler_cfg.tensorboard_port",
+                "TensorBoard port",
+                config.profiler_cfg.tensorboard_port,
+            )
+        )
+    distributed = config.distributed_cfg
+    if distributed is not None and distributed.enable:
+        ports.append(
+            (
+                "distributed_cfg.ray_port",
+                "Ray head port",
+                distributed.ray_port,
+            )
+        )
+    if config.clock_probe_cfg.enabled:
+        ports.append(
+            (
+                "clock_probe_cfg.port",
+                "Clock probe port",
+                config.clock_probe_cfg.port,
+            )
+        )
     if local_vllm_port is not None:
         ports.insert(
             0, ("vllm_deploy_cfg.--port", "vLLM service port", local_vllm_port)
@@ -196,25 +261,32 @@ def validate_local_service_port_conflicts(
 
 
 def validate_tensor_parallel_devices(config: VAPConfig) -> list[dict[str, str]]:
-    tp_value = config.vllm_deploy_cfg.get("-tp")
-    if tp_value is None:
+    tp_values = [
+        config.vllm_deploy_cfg[key]
+        for key in PARALLEL_SIZE_ALIASES["tensor"]
+        if config.vllm_deploy_cfg.get(key) is not None
+    ]
+    if not tp_values:
         return []
 
     try:
-        tensor_parallel_size = int(tp_value)
+        sizes = {int(value) for value in tp_values}
     except (TypeError, ValueError):
         return [
             {
-                "path": "vllm_deploy_cfg.-tp",
-                "message": "-tp must be a positive integer",
+                "path": "vllm_deploy_cfg.tensor_parallel_size",
+                "message": "Tensor parallel size must be a positive integer",
             }
         ]
+    if len(sizes) != 1:
+        return []
+    tensor_parallel_size = sizes.pop()
 
     if tensor_parallel_size < 1:
         return [
             {
-                "path": "vllm_deploy_cfg.-tp",
-                "message": "-tp must be a positive integer",
+                "path": "vllm_deploy_cfg.tensor_parallel_size",
+                "message": "Tensor parallel size must be a positive integer",
             }
         ]
 
@@ -223,9 +295,9 @@ def validate_tensor_parallel_devices(config: VAPConfig) -> list[dict[str, str]]:
     if tensor_parallel_size > visible_device_count:
         return [
             {
-                "path": "vllm_deploy_cfg.-tp",
+                "path": "vllm_deploy_cfg.tensor_parallel_size",
                 "message": (
-                    f"-tp={tensor_parallel_size} exceeds visible GPU device count "
+                    f"Tensor parallel size {tensor_parallel_size} exceeds visible GPU device count "
                     f"{visible_device_count}. Empty devices means all "
                     f"{DEFAULT_VISIBLE_DEVICE_COUNT} GPUs are visible."
                 ),
@@ -367,7 +439,10 @@ def build_security_warnings(config: VAPConfig) -> list[dict[str, str]]:
     conflicting_services: list[str] = []
     if config.vllm_deploy_cfg.get("--port") == PERFETTO_PORT:
         conflicting_services.append("vLLM")
-    if config.profiler_cfg.tensorboard_port == PERFETTO_PORT:
+    if (
+        config.profiler_cfg.enable
+        and config.profiler_cfg.tensorboard_port == PERFETTO_PORT
+    ):
         conflicting_services.append("TensorBoard")
     if conflicting_services:
         warnings.append(
@@ -378,13 +453,6 @@ def build_security_warnings(config: VAPConfig) -> list[dict[str, str]]:
                     f"{' and '.join(conflicting_services)}; Perfetto visualization "
                     "will be skipped."
                 ),
-            }
-        )
-    if config.distributed_cfg is not None:
-        warnings.append(
-            {
-                "path": "distributed_cfg",
-                "message": "Distributed mode is unavailable; VAP will run locally.",
             }
         )
     if "--trust-remote-code" in config.vllm_deploy_cfg:
@@ -401,6 +469,82 @@ def build_security_warnings(config: VAPConfig) -> list[dict[str, str]]:
         }
     )
     return warnings
+
+
+def build_legacy_config_warnings(payload: dict[str, Any]) -> list[dict[str, str]]:
+    if not is_legacy_distributed_cfg(payload.get("distributed_cfg")):
+        return []
+    return [
+        {
+            "path": "distributed_cfg",
+            "message": (
+                "distributed_cfg uses the old num_nodes/head_node format, which only "
+                "ran on the local node. It is read as enable=false with the same "
+                "ray_port and worker_nodes; save the config to store the new format "
+                "and set enable=true to run on the workers."
+            ),
+        }
+    ]
+
+
+def _positive_int(cfg: dict[str, Any], *keys: str, default: int = 1) -> int:
+    for key in keys:
+        value = cfg.get(key)
+        if isinstance(value, str) and value.isdigit():
+            value = int(value)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return default
+
+
+def estimated_engine_steps(config: VAPConfig) -> int | None:
+    """Upper bound on engine steps of a random-dataset benchmark: every wave
+    of max_concurrency requests decodes at most random_output_len tokens."""
+    bench = config.vllm_bench_cfg
+    if bench.get("--dataset-name") != "random":
+        return None
+    prompts = _positive_int(bench, "--num-prompts", default=0)
+    output_len = _positive_int(bench, "--random-output-len", default=0)
+    if not prompts or not output_len:
+        return None
+    concurrency = min(
+        _positive_int(bench, "--max-concurrency", default=prompts), prompts
+    )
+    return math.ceil(prompts / concurrency) * output_len
+
+
+def build_profiler_warnings(config: VAPConfig) -> list[dict[str, str]]:
+    if not config.profiler_cfg.enable:
+        return []
+    steps = estimated_engine_steps(config)
+    if steps is None:
+        return []
+    delay = config.profiler_cfg.delay_iterations
+    window = delay + config.profiler_cfg.max_iterations
+    if delay >= steps:
+        return [
+            {
+                "path": "profiler_cfg.delay_iterations",
+                "message": (
+                    f"delay_iterations ({delay}) is not below the at most ~{steps} engine "
+                    "steps this benchmark runs, so the GPU profiler may never start and no "
+                    "rank traces would be written. Lower delay_iterations or lengthen the "
+                    "benchmark."
+                ),
+            }
+        ]
+    if config.profiler_cfg.max_iterations and window > steps:
+        return [
+            {
+                "path": "profiler_cfg.max_iterations",
+                "message": (
+                    f"delay_iterations + max_iterations ({window}) exceeds the at most "
+                    f"~{steps} engine steps of this benchmark; fewer steps than requested "
+                    "will be captured."
+                ),
+            }
+        ]
+    return []
 
 
 def has_shell_unsafe_chars(value: Any) -> bool:
@@ -428,10 +572,16 @@ def build_config_summary(config: VAPConfig) -> dict[str, Any]:
     distributed = config.distributed_cfg
     return {
         "model": config.model_cfg.model_name,
+        "run_dir_suffix": expand_run_name(config.model_dump()),
         "model_path": config.model_path,
         "docker_image": config.docker_image,
         "vllm_host": config.vllm_host,
         "vllm_port": config.vllm_port,
-        "distributed": bool(distributed),
-        "node_count": distributed.num_nodes if distributed else 1,
+        "distributed": bool(distributed and distributed.enable),
+        "profiler": config.profiler_cfg.enable,
+        "node_count": (
+            1 + len(distributed.worker_nodes)
+            if distributed and distributed.enable
+            else 1
+        ),
     }

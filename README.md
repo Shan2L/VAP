@@ -13,9 +13,11 @@ guide, deployment topology, operating procedures, and architecture report, see
 
 The project includes:
 
-- `main.py`: runs the VAP workflow, including vLLM deployment, benchmark execution, profiling, TensorBoard, and Perfetto Trace Processor startup.
-- `server.py`: starts a local configuration and control service.
-- `public/index.html`: provides the browser UI for editing configs, validating resources, starting/stopping runs, viewing logs, and downloading trace archives.
+- `vap/cli.py`: `vap start/run/clean/uninstall` entry point.
+- `vap/server/`: local HTTP control service, Web UI, authentication, and run status.
+- `vap/main.py`: vLLM deployment, benchmark, Torch Profiler, TensorBoard, and Perfetto.
+- `vap/agent/`: optional LLM agent and approval tools.
+- `public/index.html`: browser UI for editing configs, validating resources, starting/stopping runs, viewing logs, and downloading trace archives.
 - `example-config.json`: example configuration template.
 
 ## Setup
@@ -131,7 +133,11 @@ You can also run VAP directly with a config file:
 vap run --config ~/.vap/config.json --visualization-host 127.0.0.1
 ```
 
-Run outputs are written under `~/.vap/logs/`.
+Run outputs are written under `~/.vap/logs/<start time>_<run_name>/`. `run_name`
+in the config fills in `{model}` (the last part of the model name) and
+`{parallel}` (for example `tp2pp2`); the default `{model}_{parallel}` gives
+directories such as `20261007_153000_granite-4.1-8b_tp2pp2`. Set it to any name
+of letters, digits, `.`, `_` and `-`, or to an empty string for the start time only.
 
 To remove generated logs:
 
@@ -151,13 +157,15 @@ any option supported by the vLLM version in the selected image through the UI
 key/value editor. VAP validates safe command construction, while vLLM validates
 the option semantics.
 
-`profiler_cfg.tensorboard_port` controls TensorBoard. Perfetto Trace Processor
+`profiler_cfg.enable` (default `true`) starts Torch Profiler independently of
+benchmark. `profiler_cfg.tensorboard_port` controls TensorBoard when profiling
+is enabled. Perfetto Trace Processor
 uses local port `9001`. If that optional port is unavailable, validation shows a
 warning, profiling continues, and only automatic Perfetto visualization is
 skipped. Clicking the Perfetto button then offers a direct trace download and a
 link to `https://ui.perfetto.dev/` for manual import.
 
-Configuration is strict: unknown fields, invalid ports, mismatched deploy/benchmark endpoints, and unsafe CLI values are rejected by both the UI and CLI. Distributed execution is not implemented yet; a present `distributed_cfg` produces a warning and VAP continues in local mode.
+Configuration is strict: unknown fields, invalid ports, mismatched deploy/benchmark endpoints, and unsafe CLI values are rejected by both the UI and CLI. Distributed runs use `distributed_cfg.enable` plus worker SSH. Clock Probe defaults to hardware mode. At run time the first configured Ray worker is the PTP grandmaster; the Ray head and remaining workers are slaves. Each Clock Probe actor is bound to the exact NIC/PHC selected for its `ptp4l` sidecar.
 
 VAP safely quotes deploy, benchmark, and profiler arguments before invoking the fixed shell wrapper used for log redirection.
 
