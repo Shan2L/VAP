@@ -38,6 +38,15 @@ No code or SQL is copied from those projects. The SQL presets here are original 
 ## Quick Usage
 
 ```bash
+python runner.py --run-dir /path/to/run --attribute --num-layers 64 --tp 4
+```
+
+`--run-dir` attributes the run's rank traces (compute vs communication, data
+quality, multi-stream communication contention) and prints JSON; it needs no
+`trace_processor`. Adding `--query` or `--all` then runs the SQL presets on the
+run's merged trace (or on `--trace`).
+
+```bash
 python runner.py --trace /path/to/merged_trace.json.gz --query trace_overview
 python runner.py --trace /path/to/merged_trace.json.gz --query sync_waits --limit 20
 python runner.py --trace /path/to/merged_trace.json.gz --all

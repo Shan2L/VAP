@@ -355,6 +355,8 @@ without Torch Profiler, traces, TensorBoard, or Perfetto.
 - `torch_profiler_use_gzip`: Compresses the trace.
 - `delay_iterations`: Number of iterations to wait before collection starts.
 - `max_iterations`: Maximum number of iterations to collect.
+- `two_pass`: Set to `true` to require profiling. With `enable=true` VAP always performs both passes, even if this flag is omitted or false.
+- `profile_num_prompts`: Optional positive request count for the trace pass (`vllm_bench_profile.log`). The timed benchmark keeps its original count. Choose enough requests to reach the capture window.
 - `tensorboard_port`: TensorBoard listening port; defaults to `6006`. Only checked when profiling is enabled.
 
 Collecting stacks, memory events, and shapes increases trace size and runtime

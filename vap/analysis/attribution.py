@@ -30,7 +30,7 @@ from typing import Any, Sequence
 from vap.config import parallel_sizes
 from vap.postprocess.json_trace import iter_trace_events
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 # A decode step this many times longer than the phase median (warm-up, a
 # profiler flush) is dropped: one such step can double a mean of a dozen.
 OUTLIER_STEP_FACTOR = 3.0
@@ -44,6 +44,9 @@ COMM = ("comm_wait", "comm_xfer", "comm_unmatched")
 EXPOSED = (*COMM, "pp_xfer")
 CATEGORIES = (*COMPUTE, "overlap", *COMM, "pp_xfer", "bubble", "idle")
 STEP_KEY = "__step__"
+# Findings on multi-stream communication start at these levels.
+CONTENTION_SHARE = 0.05
+CONTENTION_INFLATION = 1.5
 
 KERNEL_CLASSES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -988,6 +991,123 @@ def _collective_summary(
     return rows
 
 
+def _comm_concurrency(
+    step: Step,
+) -> tuple[float, float, Counter[str], list[tuple[Kernel, bool]]]:
+    """One rank-step: time with communication active on two or more streams,
+    time with any communication active, that concurrent time per operation
+    pair, and every communication kernel flagged by whether it overlapped a
+    kernel of another stream. Independent of the exclusive categories."""
+    comms = sorted(step.comms, key=lambda kernel: kernel.start)
+    overlapped: set[int] = set()
+    live: list[Kernel] = []
+    for kernel in comms:
+        live = [other for other in live if other.end > kernel.start]
+        for other in live:
+            if other.stream != kernel.stream and (
+                min(other.end, kernel.end) - max(other.start, kernel.start) > 0
+            ):
+                overlapped.add(id(kernel))
+                overlapped.add(id(other))
+        live.append(kernel)
+
+    events: list[tuple[float, int, Kernel]] = []
+    for kernel in comms:
+        start, end = max(kernel.start, step.start), min(kernel.end, step.end)
+        if end > start:
+            events.append((start, 1, kernel))
+            events.append((end, -1, kernel))
+    events.sort(key=lambda event: (event[0], event[1]))
+    active: dict[Any, Counter[str]] = defaultdict(Counter)
+    concurrent = busy = 0.0
+    pairs: Counter[str] = Counter()
+    cursor = step.start
+    for time, delta, kernel in events:
+        span = time - cursor
+        if span > 0:
+            running = {
+                stream: {op for op, count in ops.items() if count > 0}
+                for stream, ops in active.items()
+            }
+            running = {stream: ops for stream, ops in running.items() if ops}
+            if running:
+                busy += span
+            if len(running) > 1:
+                concurrent += span
+                pairs[" + ".join(sorted(set().union(*running.values())))] += span
+        cursor = max(cursor, time)
+        active[kernel.stream][kernel.op] += delta
+    return (
+        concurrent,
+        busy,
+        pairs,
+        [(kernel, id(kernel) in overlapped) for kernel in comms],
+    )
+
+
+def analyze_stream_contention(groups: Sequence[Sequence[Step]]) -> dict[str, Any]:
+    """Communication that runs on two or more streams of one GPU at once, over
+    the complete matched steps of one phase (each group is one engine step on
+    every rank). Times are per engine step and GPU. Per operation, kernels
+    that overlapped another stream's communication are compared with those
+    that ran alone; a ratio above 1 indicates a longer median during overlap."""
+    rank_steps = concurrent = busy = total = 0.0
+    pairs: Counter[str] = Counter()
+    samples: dict[str, dict[bool, list[float]]] = defaultdict(
+        lambda: {False: [], True: []}
+    )
+    for group in groups:
+        for step in group:
+            rank_steps += 1
+            total += step.end - step.start
+            step_concurrent, step_busy, step_pairs, flagged = _comm_concurrency(step)
+            concurrent += step_concurrent
+            busy += step_busy
+            pairs.update(step_pairs)
+            for kernel, overlapped in flagged:
+                samples[kernel.op][overlapped].append(kernel.duration)
+    if not rank_steps:
+        return {}
+    step_us = total / rank_steps
+    ops = []
+    for op, by_overlap in sorted(samples.items()):
+        alone, together = by_overlap[False], by_overlap[True]
+        alone_median = statistics.median(alone) if alone else None
+        together_median = statistics.median(together) if together else None
+        ratio = (
+            together_median / alone_median
+            if alone_median and together_median is not None
+            else None
+        )
+        ops.append(
+            {
+                "op": op,
+                "alone_count": len(alone),
+                "concurrent_count": len(together),
+                "alone_median_us": alone_median,
+                "concurrent_median_us": together_median,
+                "inflation_ratio": ratio,
+            }
+        )
+    return {
+        "rank_steps": int(rank_steps),
+        "step_us": step_us,
+        "comm_busy_us": busy / rank_steps,
+        "concurrent_comm_us": concurrent / rank_steps,
+        "concurrent_comm_share": concurrent / total if total else 0.0,
+        "share_of_comm_busy": concurrent / busy if busy else 0.0,
+        "pairs": [
+            {
+                "pair": pair,
+                "us_per_step": span / rank_steps,
+                "share_of_step": span / total if total else 0.0,
+            }
+            for pair, span in pairs.most_common()
+        ],
+        "ops": ops,
+    }
+
+
 ROLE_ORDER = (
     "embedding",
     "pre",
@@ -1309,6 +1429,7 @@ def analyze(
             "stages": stages,
             "collectives": _collective_summary(collectives[phase], rank_steps),
             "kernels": _phase_kernels(phase_kernels[phase], rank_steps),
+            "contention": analyze_stream_contention(by_phase[phase]),
             "step_us_series": [round(value, 1) for value in step_series[phase]],
             **(
                 {"raw_step_us_series": list(decode_steps.values())}
@@ -1543,6 +1664,10 @@ def profiler_slowdown(header: dict[str, Any]) -> float | None:
     """How much slower the profiled benchmark ran than the timed one (output
     throughput), e.g. 0.085 for 8.5%; None without both benchmarks."""
     if header.get("timing_source", "profiler_off") != "profiler_off":
+        return None
+    timed_n = (header.get("bench") or {}).get("requests")
+    profiled_n = (header.get("bench_profiled") or {}).get("requests")
+    if timed_n and profiled_n and timed_n != profiled_n:
         return None
     timed = (header.get("bench") or {}).get("output_tok_s")
     profiled = (header.get("bench_profiled") or {}).get("output_tok_s")
@@ -2039,6 +2164,30 @@ def analysis_findings(result: dict[str, Any]) -> list[dict[str, str]]:
             if outliers:
                 text += "; >10% from median: " + ", ".join(
                     f"{label} {totals[label]:.0f} µs" for label in outliers[:6]
+                )
+            add("finding", text + ".")
+        contention = data.get("contention") or {}
+        inflated = [
+            row
+            for row in contention.get("ops", [])
+            if (row["inflation_ratio"] or 0) >= CONTENTION_INFLATION
+        ]
+        if inflated or (contention.get("concurrent_comm_share", 0) >= CONTENTION_SHARE):
+            text = (
+                f"{phase}: communication on different streams runs at the same time for "
+                f"{_ms(contention['concurrent_comm_us'] * spr)} per {unit} and GPU "
+                f"({_pct(contention['concurrent_comm_share'])} of the step, "
+                f"{_pct(contention['share_of_comm_busy'])} of the time any communication is active)"
+            )
+            if contention["pairs"]:
+                text += ", mostly " + contention["pairs"][0]["pair"]
+            if inflated:
+                worst = max(inflated, key=lambda row: row["inflation_ratio"])
+                text += (
+                    f"; {worst['op']} takes {worst['alone_median_us']:.1f} µs alone but "
+                    f"{worst['concurrent_median_us']:.1f} µs while another stream communicates "
+                    f"({worst['inflation_ratio']:.1f}x inflation, {worst['alone_count']} alone / "
+                    f"{worst['concurrent_count']} concurrent calls)"
                 )
             add("finding", text + ".")
     distortion = _profiler_text(run_header(result), "Profiler: ")
@@ -2739,6 +2888,49 @@ def layer_row(label: str, values: dict[str, float]) -> list[Any]:
     ]
 
 
+def _contention_markdown(
+    contention: dict[str, Any], spr: float, unit: str
+) -> list[str]:
+    lines = [
+        "### Multi-stream communication contention",
+        "",
+        f"Communication on two or more streams of one GPU is active at the same time for "
+        f"{contention['concurrent_comm_us'] * spr:.1f} µs {unit} "
+        f"({_share(contention['concurrent_comm_share'])}% of the step, "
+        f"{_share(contention['share_of_comm_busy'])}% of the time any communication is active).",
+        "",
+    ]
+    lines += _md_table(
+        ["Concurrent operations", "µs", "Share of step %"],
+        [
+            [row["pair"], row["us_per_step"] * spr, _share(row["share_of_step"])]
+            for row in contention["pairs"]
+        ],
+    )
+    lines += _md_table(
+        [
+            "Op",
+            "Alone calls",
+            "Concurrent calls",
+            "Alone median µs",
+            "Concurrent median µs",
+            "Inflation x",
+        ],
+        [
+            [
+                row["op"],
+                row["alone_count"],
+                row["concurrent_count"],
+                row["alone_median_us"],
+                row["concurrent_median_us"],
+                row["inflation_ratio"],
+            ]
+            for row in contention["ops"]
+        ],
+    )
+    return lines
+
+
 LAYER_HEADERS = [
     "Segment",
     "Wall µs",
@@ -2830,6 +3022,9 @@ def render_analysis_markdown(result: dict[str, Any]) -> str:
                     for row in rows
                 ],
             )
+        contention = data.get("contention") or {}
+        if contention.get("concurrent_comm_us", 0) > 0:
+            lines += _contention_markdown(contention, spr, unit)
         kernels = data.get("kernels") or []
         if kernels:
             lines += [f"### Top kernels (µs per GPU and {unit.split(' ', 1)[1]})", ""]
@@ -3586,6 +3781,27 @@ def _layer_matrix(
     }
 
 
+def _contention_summary(contention: dict[str, Any], spr: float) -> dict[str, Any]:
+    return _rounded(
+        {
+            "concurrent_comm_us": contention["concurrent_comm_us"] * spr,
+            "comm_busy_us": contention["comm_busy_us"] * spr,
+            "concurrent_comm_share": contention["concurrent_comm_share"],
+            "share_of_comm_busy": contention["share_of_comm_busy"],
+            "pairs": [
+                {
+                    "pair": row["pair"],
+                    "us_per_step": row["us_per_step"] * spr,
+                    "share_of_step": row["share_of_step"],
+                }
+                for row in contention["pairs"]
+            ],
+            "ops": contention["ops"],
+        },
+        4,
+    )
+
+
 def agent_summary(
     result: dict[str, Any], include_layers: bool = True
 ) -> dict[str, Any]:
@@ -3617,6 +3833,9 @@ def agent_summary(
             ],
             "collectives": _rounded(data.get("collectives", [])),
         }
+        contention = data.get("contention")
+        if contention:
+            entry["contention"] = _contention_summary(contention, spr)
         if include_layers:
             entry["layers"] = _layer_matrix(data["segments"], data["mean"], spr)
         phases[phase] = entry
@@ -3773,6 +3992,55 @@ def brief(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def analyze_run(
+    trace_dir: Path,
+    *,
+    num_layers: int | None = None,
+    tp: int | None = None,
+    pp: int | None = None,
+    comms_per_layer: int = 2,
+    pre_comms: int = 1,
+    violation_tolerance_us: float = 1.0,
+    out: Path | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Analyze one run and keep the same measurement metadata in both CLIs."""
+    profile_dir = trace_dir
+    if (profile_dir / "vllm-profile").is_dir():
+        profile_dir = profile_dir / "vllm-profile"
+    files, timeline = select_trace_files(profile_dir)
+    if not files:
+        raise ValueError(f"No PyTorch trace files under {trace_dir}")
+    info = run_model_info(profile_dir.resolve().parent)
+    num_layers = num_layers or info["num_layers"]
+    if not num_layers:
+        raise ValueError(
+            "--num-layers is required: the run's model config could not be read"
+        )
+    topology = Topology(**info["topology"]) if info["topology"] else None
+    if tp or pp:
+        topology = topology or Topology()
+        topology = Topology(
+            tp or topology.tp, pp or topology.pp, topology.dp, topology.ep
+        )
+    layout = Layout(num_layers, comms_per_layer, pre_comms)
+    result = analyze(files, layout, topology, violation_tolerance_us)
+    result["meta"].update(
+        trace_dir=str(profile_dir),
+        timeline=timeline,
+        model=info["model"],
+        concurrency=info["concurrency"],
+        bench=info["bench"],
+        bench_profiled=info["bench_profiled"],
+        timing_source=info["timing_source"],
+        measurement_id=info["measurement_id"],
+        workload=info["workload"],
+        deployment=info["deployment"],
+        model_shape=info["model_shape"],
+    )
+    outputs = write_analysis(result, out or profile_dir / "attribution")
+    return result, outputs
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="vap attribute",
@@ -3814,40 +4082,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "analyze":
-        profile_dir = args.trace_dir
-        if (profile_dir / "vllm-profile").is_dir():
-            profile_dir = profile_dir / "vllm-profile"
-        files, timeline = select_trace_files(profile_dir)
-        if not files:
-            parser.error(f"No PyTorch trace files under {args.trace_dir}")
-        info = run_model_info(profile_dir.resolve().parent)
-        num_layers = args.num_layers or info["num_layers"]
-        if not num_layers:
-            parser.error(
-                "--num-layers is required: the run's model config could not be read"
+        try:
+            result, outputs = analyze_run(
+                args.trace_dir,
+                num_layers=args.num_layers,
+                tp=args.tp,
+                pp=args.pp,
+                comms_per_layer=args.comms_per_layer,
+                pre_comms=args.pre_comms,
+                violation_tolerance_us=args.violation_tolerance_us,
+                out=args.out,
             )
-        topology = Topology(**info["topology"]) if info["topology"] else None
-        if args.tp or args.pp:
-            topology = topology or Topology()
-            topology = Topology(
-                args.tp or topology.tp, args.pp or topology.pp, topology.dp, topology.ep
-            )
-        layout = Layout(num_layers, args.comms_per_layer, args.pre_comms)
-        result = analyze(files, layout, topology, args.violation_tolerance_us)
-        result["meta"].update(
-            trace_dir=str(profile_dir),
-            timeline=timeline,
-            model=info["model"],
-            concurrency=info["concurrency"],
-            bench=info["bench"],
-            bench_profiled=info["bench_profiled"],
-            timing_source=info["timing_source"],
-            measurement_id=info["measurement_id"],
-            workload=info["workload"],
-            deployment=info["deployment"],
-            model_shape=info["model_shape"],
-        )
-        outputs = write_analysis(result, args.out or profile_dir / "attribution")
+        except ValueError as exc:
+            parser.error(str(exc))
         print(json.dumps({"outputs": outputs, "summary": brief(result)}, indent=2))
     else:
         base = json.loads(args.base.read_text(encoding="utf-8"))

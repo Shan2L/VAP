@@ -189,6 +189,14 @@ def validate_runtime_config(config: VAPConfig) -> list[dict[str, str]]:
             }
         )
 
+    if config.profiler_cfg.two_pass and not config.profiler_cfg.enable:
+        errors.append(
+            {
+                "path": "profiler_cfg.two_pass",
+                "message": "two_pass requires profiler_cfg.enable=true",
+            }
+        )
+
     if config.profiler_cfg.enable and not is_valid_port(
         config.profiler_cfg.tensorboard_port
     ):
@@ -545,7 +553,9 @@ def estimated_engine_steps(config: VAPConfig) -> int | None:
     bench = config.vllm_bench_cfg
     if bench.get("--dataset-name") != "random":
         return None
-    prompts = _positive_int(bench, "--num-prompts", default=0)
+    prompts = config.profiler_cfg.profile_num_prompts or _positive_int(
+        bench, "--num-prompts", default=0
+    )
     output_len = _positive_int(bench, "--random-output-len", default=0)
     if not prompts or not output_len:
         return None
