@@ -210,6 +210,13 @@ flowchart LR
 
 The standard workflow:
 
+0. For a run directory, first runs `runner.py --run-dir <run> --attribute`
+   (add `--tp`, `--pp`, `--num-layers` when the run's config cannot be read).
+   It prints deterministic attribution as JSON: per-phase and per-layer
+   compute/communication breakdown, data-quality gates, and multi-stream
+   communication contention (concurrent communication time, the operation pairs
+   involved, and each collective's alone vs concurrent median duration), and
+   writes the `attribution/` reports. It needs no `trace_processor`.
 1. Selects the latest or requested trace.
 2. Prefers a merged multi-rank trace when available.
 3. Collects trace metadata and overview evidence.

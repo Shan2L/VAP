@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
-"""Run TorchProfilerTraceSkill Perfetto SQL presets.
+"""Run TorchProfilerTraceSkill analyses.
 
-This runner is intentionally small and dependency-light. It executes named,
-project-owned SQL presets against a Perfetto trace through trace_processor.
+Two entry points share one CLI:
+
+- ``--run-dir DIR`` runs VAP's deterministic compute/communication attribution
+  (vap.analysis.attribution) over the run's rank traces and prints a JSON
+  summary. It does not need trace_processor.
+- ``--query NAME`` / ``--all`` execute named, project-owned Perfetto SQL
+  presets against a trace through trace_processor, as before.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 QUERY_FILE = Path(__file__).with_name("queries.yaml")
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_queries() -> dict[str, str]:
@@ -64,24 +71,84 @@ def run_query(
     )
 
 
+def attribute_run(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> Path | None:
+    """Attribute a run, print the JSON summary and return the run's merged
+    trace (None when it has none)."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vap.analysis import attribution as ta
+
+    try:
+        result, outputs = ta.analyze_run(
+            args.run_dir, num_layers=args.num_layers, tp=args.tp, pp=args.pp
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    profile_dir = Path(result["meta"]["trace_dir"])
+    timeline = result["meta"]["timeline"]
+    summary = ta.agent_summary(result)
+    summary["contention"] = {
+        phase: entry["contention"]
+        for phase, entry in summary["phases"].items()
+        if "contention" in entry
+    }
+    summary["outputs"] = outputs
+    summary["timeline"] = timeline
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    merged = sorted(profile_dir.glob("*merged_trace*.json*"))
+    return merged[0] if merged else None
+
+
 def main() -> int:
     queries = load_queries()
     parser = argparse.ArgumentParser(
-        description="Run TorchProfilerTraceSkill SQL presets."
+        description="Attribute a VAP run and run TorchProfilerTraceSkill SQL presets."
     )
-    parser.add_argument("--trace", required=True, type=Path)
+    parser.add_argument("--trace", type=Path)
+    parser.add_argument("--run-dir", type=Path)
+    parser.add_argument(
+        "--attribute",
+        action="store_true",
+        help="Attribute the run in --run-dir (implied by --run-dir)",
+    )
+    parser.add_argument("--tp", type=int, help="Tensor parallel size")
+    parser.add_argument("--pp", type=int, help="Pipeline parallel size")
+    parser.add_argument("--num-layers", type=int, help="Decoder layers")
     parser.add_argument("--query", choices=sorted(queries))
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--trace-processor", default=find_trace_processor())
     args = parser.parse_args()
 
-    if not args.trace.is_file():
-        parser.error(f"Trace does not exist: {args.trace}")
-    if not args.all and not args.query:
-        parser.error("Use --query NAME or --all")
+    sql_requested = args.all or args.query is not None
+    if args.attribute and args.run_dir is None:
+        parser.error("--attribute requires --run-dir")
+    if args.run_dir is None and args.trace is None:
+        parser.error("Use --trace FILE or --run-dir DIR")
+    if args.run_dir is not None and not args.run_dir.is_dir():
+        parser.error(f"Run directory does not exist: {args.run_dir}")
+    for name in ("tp", "pp", "num_layers"):
+        if getattr(args, name) is not None and getattr(args, name) < 1:
+            parser.error(f"--{name.replace('_', '-')} must be at least 1")
     if args.limit < 1 or args.limit > 100:
         parser.error("--limit must be from 1 to 100")
+    if args.run_dir is None:
+        if not args.trace.is_file():
+            parser.error(f"Trace does not exist: {args.trace}")
+        if not sql_requested:
+            parser.error("Use --query NAME or --all")
+    else:
+        if args.trace is not None and not args.trace.is_file():
+            parser.error(f"Trace does not exist: {args.trace}")
+        merged = attribute_run(parser, args)
+        if not sql_requested:
+            return 0
+        if args.trace is None:
+            if merged is None:
+                parser.error("No merged trace in the run; pass --trace for SQL queries")
+            args.trace = merged
 
     selected = sorted(queries) if args.all else [args.query]
     exit_code = 0

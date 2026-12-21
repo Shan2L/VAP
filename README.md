@@ -165,6 +165,22 @@ warning, profiling continues, and only automatic Perfetto visualization is
 skipped. Clicking the Perfetto button then offers a direct trace download and a
 link to `https://ui.perfetto.dev/` for manual import.
 
+With profiling enabled, VAP first measures throughput and latency with the
+profiler off (`vllm_bench.log`) and then captures a trace with a different
+seed (`vllm_bench_profile.log`). Set `profiler_cfg.profile_num_prompts` to
+override `--num-prompts` only for trace capture. Shorter captures can change
+the workload and may miss steady state. The optional `profiler_cfg.two_pass`
+flag, when true, requires profiling to be enabled. Leaving it false preserves
+the default workflow. Neither field is passed to `vllm serve`.
+
+The attribution report (`attribution.html`, `vap attribute analyze`) also lists
+communication that is active on two or more streams of the same GPU at the same
+time, and compares each collective's median duration alone against while another
+stream communicates. It is a per-trace observation: a ratio above 1 shows that
+time grew during overlap, not by itself what caused it. The 11 exclusive time
+categories are unchanged. `skills/TorchProfilerTraceSkill/runner.py --run-dir
+<run> --attribute` prints the same attribution as JSON without `trace_processor`.
+
 Configuration is strict: unknown fields, invalid ports, mismatched deploy/benchmark endpoints, and unsafe CLI values are rejected by both the UI and CLI. Distributed runs use `distributed_cfg.enable` plus worker SSH. Clock Probe defaults to hardware mode. At run time the first configured Ray worker is the PTP grandmaster; the Ray head and remaining workers are slaves. Each Clock Probe actor is bound to the exact NIC/PHC selected for its `ptp4l` sidecar.
 
 VAP safely quotes deploy, benchmark, and profiler arguments before invoking the fixed shell wrapper used for log redirection.

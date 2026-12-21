@@ -20,6 +20,13 @@ No code or SQL is copied from those projects. The SQL presets and workflows in t
 
 ## Workflow
 
+0. For a VAP run directory, run the deterministic attribution first:
+   `python runner.py --run-dir <run_dir> --attribute` (add `--tp`, `--pp`,
+   `--num-layers` when the run's config.json or model config cannot be read).
+   It prints JSON with per-phase and per-layer breakdowns, the data-quality
+   gates (`quality`), multi-stream communication `contention`, findings and the
+   written report paths, and needs no `trace_processor`. Check `quality` before
+   trusting the numbers, then use the SQL steps below to drill into events.
 1. Identify the latest or requested trace.
 2. Prefer merged traces named like `*-merged_trace.json` or `*-merged_trace.json.gz`.
 3. Run trace overview queries first.

@@ -31,6 +31,8 @@ def timed_bench_args(config: VAPConfig) -> list[str]:
 
 def profile_bench_args(config: VAPConfig) -> list[str]:
     args = {k: v for k, v in config.vllm_bench_cfg.items() if k not in RESULT_FLAGS}
+    if config.profiler_cfg.profile_num_prompts is not None:
+        args["--num-prompts"] = config.profiler_cfg.profile_num_prompts
     args["--seed"] = profile_bench_seed(config.vllm_bench_cfg)
     return config.build_cli_args(args)
 

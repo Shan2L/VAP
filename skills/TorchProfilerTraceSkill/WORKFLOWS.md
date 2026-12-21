@@ -1,5 +1,30 @@
 # Workflows
 
+## 0. Deterministic Attribution (run first for a run directory)
+
+Goal: get compute vs communication attribution and its data-quality gates
+before any event-level drill-down.
+
+Run:
+
+- `python runner.py --run-dir <run_dir> --attribute [--tp N] [--pp N] [--num-layers N]`
+
+Read from the JSON:
+
+- `quality`: alignment method, residual clock offset, unsegmented or unmatched
+  rank-steps, causality violations. Do not rely on numbers that fail these.
+- `phases.<phase>.breakdown_us` / `layers`: exclusive categories and per-layer
+  split.
+- `contention.<phase>`: time with communication on two or more streams at once,
+  the operation pairs, and per operation alone vs concurrent median duration
+  (`inflation_ratio`).
+- `outputs`: paths of `attribution.json`, `.csv`, `.md` and `.html`.
+
+Then drill into the flagged phase, layer or collective with the SQL presets
+below (`--run-dir <run_dir> --query NAME`, or `--trace FILE --query NAME`).
+A high `inflation_ratio` shows that the operation was slower while overlapping;
+confirm the cause with `sync_waits` or `rank_longest_slices` before claiming it.
+
 ## 1. Trace Overview
 
 Goal: establish whether the trace is usable and what evidence is available.

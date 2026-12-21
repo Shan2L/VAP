@@ -128,6 +128,10 @@ class ProfilerConfig(StrictBaseModel):
     delay_iterations: int = 0
     max_iterations: int = 0
     tensorboard_port: int = 6006
+    # Require profiling to be enabled. Enabled runs already use two passes.
+    two_pass: bool = False
+    # Overrides --num-prompts of the profiled pass only.
+    profile_num_prompts: Optional[int] = Field(default=None, ge=1)
 
 
 class MountConfig(StrictBaseModel):
@@ -203,7 +207,7 @@ class VAPConfig(StrictBaseModel):
         if not self.profiler_cfg.enable:
             return args
         for k, v in self.profiler_cfg.model_dump(
-            exclude={"enable", "tensorboard_port"}
+            exclude={"enable", "tensorboard_port", "two_pass", "profile_num_prompts"}
         ).items():
             if isinstance(v, bool):
                 v = str(v).lower()
