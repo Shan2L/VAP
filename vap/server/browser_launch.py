@@ -103,7 +103,11 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="vi
 
 def page(handler):
     command = os.environ["VAP_BROWSER_LAUNCH"]
-    profile = {"Open-CSE8.cmd": "cse8", "Open-VAP.cmd": "wsl"}.get(command)
+    profile = {
+        "Open-CSE8.cmd": "cse8",
+        "Open-CSE17.cmd": "cse17",
+        "Open-VAP.cmd": "wsl",
+    }.get(command)
     control = (
         f'<a style="color:#73e6ce" href="http://localhost:18990/?target={profile}">使用固定口令连接 →</a><br>若控制台未启动，'
         if profile

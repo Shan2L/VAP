@@ -112,7 +112,13 @@ async function launcher(
   );
   runInNewContext(script, {
     document,
-    location: { search: "" },
+    location: {
+      search: "",
+      port: "18998",
+      assign(url) {
+        events.destination = url;
+      },
+    },
     URLSearchParams,
     fetch,
     matchMedia,
@@ -236,4 +242,39 @@ test("switching machines cannot restore an out-of-date snapshot", async () => {
   assert.equal(second.el("cluster").hidden, false);
   assert.equal(second.el("prepare").disabled, true);
   assert.equal(second.el("connect").disabled, true);
+});
+
+test("head edits isolate the running service until a verified switch", async () => {
+  const { el, events, requests } = await launcher(
+    undefined,
+    new Map(),
+    true,
+    "cse-ai-8",
+  );
+  const count = requests.length;
+  const host = el("host");
+  const type = (value) => {
+    host.value = value;
+    host.oninput();
+  };
+  type("cse-ai-17 & whoami");
+  await el("connect").onclick();
+  assert.equal(events.destination, undefined);
+  type("cse-ai-17");
+  assert.equal(el("headChange").hidden, false);
+  assert.equal(el("prepare").disabled, true);
+  await el("prepare").onclick();
+  el("scan").onclick();
+  assert.equal(requests.length, count);
+  host.onkeydown({ key: "Escape" });
+  assert.equal(host.value, "cse-ai-8");
+  assert.equal(el("prepare").disabled, false);
+  assert.equal(el("headChange").hidden, true);
+  type(" CSE-AI-17.amd.com. ");
+  host.onkeydown({ key: "Enter" });
+  assert.equal(
+    events.destination,
+    "http://localhost:18990/?target=cse-ai-17.amd.com",
+  );
+  assert.equal(requests.length, count);
 });

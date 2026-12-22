@@ -58,6 +58,11 @@ class WindowsControlTests(unittest.TestCase):
         self.assertEqual(self.post(), 200)
         self.launch.assert_called_once_with("cse8")
 
+    def test_second_head_uses_independent_adapter(self):
+        self.assertEqual(control.PROFILES["cse17"], ("CSE17.ps1", 19007))
+        self.assertEqual(self.post(target="cse17"), 200)
+        self.launch.assert_called_once_with("cse17")
+
     def test_throttle(self):
         for _ in range(5):
             self.assertEqual(self.post("invalid"), 401)

@@ -1,4 +1,4 @@
-param([ValidateSet("cse8","wsl")][string]$Target="cse8",[switch]$ServiceOnly)
+param([ValidateSet("cse8","cse17","wsl")][string]$Target="cse8",[switch]$ServiceOnly)
 $ErrorActionPreference="Stop"
 $python=Join-Path $env:USERPROFILE ".cache\codex-runtimes\codex-primary-runtime\dependencies\python\pythonw.exe"
 if (!(Test-Path -LiteralPath $python)) { $python=(Get-Command pythonw.exe -ErrorAction Stop).Source }

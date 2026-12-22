@@ -391,7 +391,8 @@ async function main() {
   let devicesBlocked = true;
   function updateActions(check, hasModel) {
     const invalid = check.invalid.length > 0;
-    $("prepare").disabled = devicesBlocked || invalid || custom();
+    $("prepare").disabled =
+      devicesBlocked || invalid || custom() || switchingHead();
     $("export").disabled =
       !custom() &&
       (invalid || !val("model") || (ready() && !hasModel) || probing);
@@ -812,6 +813,17 @@ async function main() {
   $("mode").textContent = live.head;
   for (let [id, arr] of [
     ["hosts", hosts],
+    [
+      "headOptions",
+      [
+        ...new Set([
+          live.head,
+          ...(["18992", "18998", "19007"].includes(location.port)
+            ? ["cse-ai-8", "cse-ai-17", "wsl"]
+            : []),
+        ]),
+      ],
+    ],
     ["roots", roots],
   ])
     $(id).innerHTML = arr
@@ -830,7 +842,11 @@ async function main() {
     gpuToken = 0,
     modelToken = 0,
     first = true;
-  const host = () => $("host").value.trim(),
+  // An edited destination never becomes the identity of this Linux process.
+  const host = () => live.head,
+    destination = () => $("host").value.trim().toLowerCase().replace(/\.$/, ""),
+    switchingHead = () =>
+      destination() !== host().toLowerCase().replace(/\.$/, ""),
     nodes = (c = cfg) => [
       host(),
       ...(c.distributed_cfg?.enable
@@ -950,6 +966,7 @@ async function main() {
     if (gpuToken === token) renderCluster();
   }
   async function connect(retry = false) {
+    if (switchingHead()) return;
     if (probing || running) return;
     const prior = ready(),
       old = available(),
@@ -1026,7 +1043,7 @@ async function main() {
     listKey = identity();
   }
   async function scan() {
-    if (!ready()) return;
+    if (switchingHead() || !ready()) return;
     forgetModels();
     const token = modelToken;
     if (!root().trim().startsWith("/")) {
@@ -1158,14 +1175,43 @@ async function main() {
     $("workerInput").focus();
   }
   $("addServer").onclick = addServer;
-  $("host").oninput = () => {
-    forget();
+  function syncHead() {
+    const pending = switchingHead();
+    $("machines").classList.toggle("switching", pending);
+    $("headChange").hidden = !pending;
+    $("parameterTab").disabled = $("planTab").disabled = pending;
+    if (!pending) return;
+    const valid = /^[a-z0-9_][a-z0-9_.-]{0,252}$/.test(destination());
+    $("oneHost").disabled = $("manyHosts").disabled = true;
+    $("prepare").disabled = $("scan").disabled = $("speed").disabled = true;
+    $("connect").disabled = !valid || probing || running || posting;
+    $("connect").textContent = "切换主节点";
+    $("connect").title = "在本机控制台验证并打开目标主机";
+    $("connect").classList.add("primary");
+    $("connState").textContent = "待切换";
+    $("connState").title = host();
+    $("hostInfo").textContent = valid
+      ? "当前仍在 " + host() + "。切换后使用目标机器的配置，原有实验继续运行。"
+      : "请输入已配置的主机名、域名或 SSH 别名。";
+  }
+  function cancelHead() {
+    $("host").value = host();
     draw(false);
-  };
+  }
+  $("cancelHead").onclick = cancelHead;
+  $("host").oninput = () => (switchingHead() ? syncHead() : draw(false));
   $("host").onkeydown = (e) => {
-    if (e.key === "Enter" && !e.isComposing && !probing) connect();
+    if (e.isComposing) return;
+    if (e.key === "Escape") cancelHead();
+    if (e.key === "Enter") $("connect").onclick();
   };
-  $("connect").onclick = () => connect();
+  $("connect").onclick = () => {
+    if ($("connect").disabled) return;
+    if (!switchingHead()) return connect();
+    location.assign(
+      "http://localhost:18990/?target=" + encodeURIComponent(destination()),
+    );
+  };
   $("editModel").onclick = () => chooseTab("parameter", true);
   $("root").oninput = () => {
     const c = clone(cfg);
@@ -1875,6 +1921,7 @@ async function main() {
   const tabNames = ["machine", "parameter", "plan"];
   let workspace = "machine";
   function chooseTab(name, focus = false) {
+    if (switchingHead() && name !== "machine") return;
     if (name === "plan" && !narrowScreen.matches) name = "parameter";
     workspace = name;
     syncWorkspace();
@@ -3068,6 +3115,7 @@ async function main() {
     $("weights").querySelector("h2").innerHTML =
       icon("box") + (multi ? "共享模型权重" : "模型权重");
     updateViews(multi);
+    syncHead();
     if (!multi) return;
     const distinct = all.filter((h) => perHost[h]);
     $("projectWarning").hidden = !custom();
@@ -3181,7 +3229,7 @@ async function main() {
   };
   $("runStatus").onclick = () => poll(openRun("运行状态"));
   $("prepare").onclick = async () => {
-    if (posting || custom() || $("prepare").disabled) return;
+    if (switchingHead() || posting || custom() || $("prepare").disabled) return;
     const gen = openRun("启动检查"),
       snapshot = clone(cfg);
     const box = $("console");
@@ -3255,7 +3303,7 @@ async function main() {
     }
   };
   async function control(stop) {
-    if (posting || (!stop && !confirmConfig)) return;
+    if (posting || (!stop && (switchingHead() || !confirmConfig))) return;
     const payload = stop ? {} : confirmConfig;
     confirmConfig = null;
     const gen = ++generation;

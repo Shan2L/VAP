@@ -15,8 +15,8 @@
  <div class="line ml" id="machineTools"><span class="ml" id="connState"></span><button class="link" id="nodes">多机设置 <i data-ico="right"></i></button></div>
 </div><div class="editor" id="machinePanel" role="tabpanel" aria-labelledby="machineTab">
 <section id="machines"><div class="target">
-<div class="switchMode" role="group" aria-label="运行方式"><button id="oneHost" aria-pressed="true">单机</button><button id="manyHosts" aria-pressed="false">多机</button></div><label>主节点<div class="inset"><i data-ico="terminal"></i><input id="host" readonly title="运行 VAP 服务的主节点" list="hosts" autocomplete="off" spellcheck="false" placeholder="输入主机名或 SSH 别名"></div><datalist id="hosts"></datalist></label><button id="connect" class="primary">预连接并检测</button></div>
-<div id="hostInfo"></div>
+<div class="switchMode" role="group" aria-label="运行方式"><button id="oneHost" aria-pressed="true">单机</button><button id="manyHosts" aria-pressed="false">多机</button></div><label>主节点<div class="inset"><i data-ico="terminal"></i><input id="host" title="输入主机名、域名或 SSH 别名，按 Enter 切换，Esc 取消" list="headOptions" maxlength="253" autocomplete="off" spellcheck="false" placeholder="输入主机名或 SSH 别名"></div><datalist id="headOptions"></datalist><datalist id="hosts"></datalist></label><button id="connect" class="primary">预连接并检测</button></div>
+<div id="headChange" hidden><div id="hostInfo" role="status"></div><button class="mini" id="cancelHead">取消切换</button></div>
 <div id="cluster" hidden>
  <div class="line topoBar">
 <button class="mini" id="backMap" hidden>‹　返回拓扑</button><strong id="netTitle">集群拓扑</strong><button id="addServer" class="mini">＋ 添加节点</button><small id="netSummary"></small>

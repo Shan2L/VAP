@@ -19,7 +19,11 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 18990)
 HOST = "localhost:18990"
-PROFILES = {"cse8": ("CSE8.ps1", 18998), "wsl": ("Open-VAP.ps1", 18992)}
+PROFILES = {
+    "cse8": ("CSE8.ps1", 18998),
+    "cse17": ("CSE17.ps1", 19007),
+    "wsl": ("Open-VAP.ps1", 18992),
+}
 LOCK = threading.Lock()
 FAILURES = []
 NONCE = secrets.token_urlsafe(32)
