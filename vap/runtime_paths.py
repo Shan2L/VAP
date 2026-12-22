@@ -27,6 +27,9 @@ VAP_CACHE_DIR = VAP_HOME / "cache"
 def validate_runtime_assets() -> None:
     required = (
         ASSET_DIR / "public" / "index.html",
+        ASSET_DIR / "public" / "launch.html",
+        ASSET_DIR / "public" / "launch.js",
+        ASSET_DIR / "public" / "launch.css",
         ASSET_DIR / "public" / "favicon.svg",
         ASSET_DIR / "public" / "workspace.html",
         ASSET_DIR / "public" / "workspace.js",

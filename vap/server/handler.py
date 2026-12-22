@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from vap.agent.analysis import resolve_latest_trace
 from vap.agent.tools import get_agent_runtime, get_agent_status_payload
 from vap.config import VAPConfig
-from vap.server import browser_launch, library, settings, trace_import
+from vap.server import browser_launch, fabric, library, settings, trace_import
 from vap.server.analysis import (
     ATTRIBUTION_FILE_TYPES,
     attribution_file,
@@ -120,7 +120,7 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         if not self.require_authorized(parsed):
             return
         if parsed.path == "/":
-            self.serve_static("index.html")
+            self.serve_static("launch.html")
             return
         if parsed.path == "/tensorboard" or parsed.path.startswith("/tensorboard/"):
             self.handle_tensorboard_proxy(parsed)
@@ -148,6 +148,9 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/attribution/file":
             self.handle_attribution_file(parsed.query)
+            return
+        if parsed.path == "/api/fabric":
+            self.send_json(fabric.info())
             return
         if parsed.path == "/api/library":
             self.send_json(library.catalog())
@@ -213,6 +216,12 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
                 self.send_json({"message": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         routes = {
+            "/api/fabric/discover": lambda: self.send_json(
+                fabric.discover(self.read_json_body())
+            ),
+            "/api/fabric/link": lambda: self.send_json(
+                fabric.sample(self.read_json_body())
+            ),
             "/api/library/scaling": self.handle_scaling,
             "/api/validate": self.handle_validate,
             "/api/temp-config": self.handle_save_temp_config,

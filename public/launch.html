@@ -1,0 +1,284 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VAP · 实验启动</title><link rel="stylesheet" href="/public/launch.css"><link rel="stylesheet" href="/public/shell.css">
+<body class="vapFabric">
+<header class="vapBar"><a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a><a class="nav current" aria-current="page" href="/">实验启动</a><a href="/public/workspace.html?view=scaling" class="nav">扩展诊断</a><a class="nav" href="/public/workspace.html">性能分析</a><a class="nav" href="/public/workspace.html?view=runs">实验记录</a><span class="ml status"><i class="dot"></i><span id="mode">连接中</span></span><button class="bare" id="help" aria-label="帮助"><i data-ico="help"></i></button></header>
+<main><div class="bar">
+<div><div class="line"><h1>新建实验</h1><span id="dirty" hidden>已修改</span></div><div id="runTitle" class="mono"></div></div>
+<div class="actions ml"><button id="undo" title="撤销上次改动" aria-label="撤销"><i data-ico="undo"></i></button><button id="advanced"><i data-ico="tune"></i>全部参数</button><button id="import"><i data-ico="upload"></i>导入</button><input id="file" type="file" accept=".json,application/json" hidden><button id="export"><i data-ico="download"></i>导出 JSON</button><button class="primary" id="prepare" disabled><i data-ico="play"></i>校验并启动</button></div></div>
+<div id="layout">
+<div id="workspaceBar">
+ <div role="tablist" id="workspaceTabs" aria-label="实验设置">
+  <button role="tab" id="machineTab" aria-selected="true" aria-controls="machinePanel"><i data-ico="chip"></i>机器与设备</button>
+  <button role="tab" id="parameterTab" aria-selected="false" tabindex="-1" aria-controls="parameterPanel"><i data-ico="tune"></i>实验参数</button>
+  <button role="tab" id="planTab" aria-selected="false" tabindex="-1" aria-controls="planPanel"><i data-ico="flow"></i>计划与助手</button>
+ </div>
+ <div class="line ml" id="machineTools"><span class="ml" id="connState"></span><button class="link" id="nodes">多机设置 <i data-ico="right"></i></button></div>
+</div><div class="editor" id="machinePanel" role="tabpanel" aria-labelledby="machineTab">
+<section id="machines"><div class="target"><label>主节点<div class="inset"><i data-ico="terminal"></i><input id="host" readonly title="运行 VAP 服务的主节点" list="hosts" autocomplete="off" spellcheck="false" placeholder="输入主机名或 SSH 别名"></div><datalist id="hosts"></datalist></label><button id="connect" class="primary">预连接并检测</button></div>
+<div id="hostInfo"></div>
+<div id="cluster" hidden>
+ <div class="line topoBar">
+<button class="mini" id="backMap" hidden>‹　返回拓扑</button><strong id="netTitle">集群拓扑</strong><small id="netSummary"></small>
+<button class="mini ml" id="viewAll">统一选卡</button><button id="speed" disabled>互联测速</button>
+</div>
+<div id="region">
+<div id="netViewport">
+ <div id="net"><canvas id="space" aria-hidden="true"></canvas><div id="picks"></div></div>
+ <div id="camera"><button class="mini" id="resetCam" title="复位视角" aria-label="复位视角">⟲</button><button class="mini" id="pauseMotion">暂停动画</button></div>
+ <small id="dragNote">拖动旋转 · 点击节点配置</small>
+</div>
+<div id="shared" hidden></div>
+<div id="throughput" hidden></div>
+ <div id="machinePane" hidden>
+  <div class="line"><h2 id="nodeName"></h2><small id="level"></small><button id="inherit" class="mini ml">恢复继承</button></div>
+  <div id="nodeMessage" role="status"></div>
+  <div id="localGPUs"></div>
+  <div class="fields two">
+   <label>本机权重根目录<input id="localRoot" list="roots" autocomplete="off" spellcheck="false"></label>
+   <label>通信网卡 · NCCL_SOCKET_IFNAME<input id="localNIC" placeholder="沿用集群环境" spellcheck="false"></label>
+  </div>
+  <div class="line footerNode"><small id="localInfo"></small><button id="applyNode" class="ml">应用本机设置</button></div>
+ </div>
+ </div>
+ <div id="failBox" role="alert" hidden></div>
+ <div class="line netFoot"><small id="netHint"></small><button id="saveProject" class="mini ml">保存集群方案</button></div>
+ <div id="projectWarning" hidden></div>
+</div><div id="idle" class="board"><svg class="silicon" viewBox="0 0 420 180" fill="none" aria-hidden="true"><defs>
+<linearGradient id="substrate" x2="1" y2="1"><stop stop-color="#324576"/><stop offset=".42" stop-color="#172547"/><stop offset=".83" stop-color="#232e59"/><stop offset="1" stop-color="#485187"/></linearGradient>
+<linearGradient id="bevel"><stop stop-color="#8ee4ff"/><stop offset=".35" stop-color="#657ec5"/><stop offset=".7" stop-color="#cedeFF"/><stop offset="1" stop-color="#967bff"/></linearGradient>
+<linearGradient id="die" x1="0" x2=".9" y2="1"><stop stop-color="#6575fc"/><stop offset=".27" stop-color="#263d84"/><stop offset=".72" stop-color="#19265b"/><stop offset="1" stop-color="#7668ff"/></linearGradient>
+<linearGradient id="shine" x2="1"><stop stop-color="#72caff" stop-opacity="0"/><stop offset=".51" stop-color="#a1e9ff" stop-opacity=".95"/><stop offset="1" stop-color="#9578ff" stop-opacity=".05"/></linearGradient>
+<pattern id="mosaic" width="9" height="9" patternUnits="userSpaceOnUse"><path stroke="#afb8ff" stroke-width=".55" d="M0 0h9v9H0Z"/><path d="M1 2h6M1 4h6M1 6h6" stroke="#a2cfff" stroke-width=".35"/></pattern>
+<filter id="blur"><feGaussianBlur stdDeviation="4"/></filter>
+</defs><g transform="translate(231 96) scale(1 1)"><path d="M42 -36H91l78 -39h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -30H95l72 -36h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -24H99l66 -33h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:1.68s" d="M42 -24H99l66 -33h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="165" cy="-57" r="1.8" fill="#8dbbff"/><path d="M42 -18H103l60 -30h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -12H107l54 -27h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -6H111l48 -24h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:0.42s" d="M42 -6H111l48 -24h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="159" cy="-30" r="1.8" fill="#8dbbff"/><path d="M42 0H115l42 21h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 6H111l48 24h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 12H107l54 27h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:-0.84s" d="M42 12H107l54 27h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="161" cy="39" r="1.8" fill="#8dbbff"/><path d="M42 18H103l60 30h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 24H99l66 33h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 30H95l72 36h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:-2.1s" d="M42 30H95l72 36h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="167" cy="66" r="1.8" fill="#8dbbff"/><path d="M42 36H91l78 39h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/></g><g transform="translate(231 96) scale(-1 1)"><path d="M42 -36H91l78 -39h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -30H95l72 -36h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -24H99l66 -33h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:1.68s" d="M42 -24H99l66 -33h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="165" cy="-57" r="1.8" fill="#8dbbff"/><path d="M42 -18H103l60 -30h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -12H107l54 -27h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 -6H111l48 -24h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:0.42s" d="M42 -6H111l48 -24h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="159" cy="-30" r="1.8" fill="#8dbbff"/><path d="M42 0H115l42 21h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 6H111l48 24h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 12H107l54 27h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:-0.84s" d="M42 12H107l54 27h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="161" cy="39" r="1.8" fill="#8dbbff"/><path d="M42 18H103l60 30h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 24H99l66 33h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path d="M42 30H95l72 36h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/><path class="signal" style="animation-delay:-2.1s" d="M42 30H95l72 36h105" stroke="url(#shine)" stroke-width="1.6"/><circle cx="167" cy="66" r="1.8" fill="#8dbbff"/><path d="M42 36H91l78 39h105" stroke="#596fc9" stroke-opacity=".43" stroke-width=".8"/></g><g transform="translate(231 96)"><g transform="translate(0 6) matrix(.89 .445 -.89 .445 0 0)"><rect x="-74.0" y="-74.0" width="148" height="148" fill="#405cdb" stroke="none" rx="6" filter="url(#blur)" opacity=".45"/></g><g transform="translate(0 13) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="#101832" stroke="#5b6ea4" rx="6" /></g><g transform="translate(0 9) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="#101832" stroke="#5b6ea4" rx="6" /></g><g transform="translate(0 5) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="#101832" stroke="#74dafc" rx="6" /></g><g transform="translate(0 1) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="#101832" stroke="#5b6ea4" rx="6" /></g><g transform="translate(0 -3) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="#101832" stroke="#5b6ea4" rx="6" /></g><g transform="translate(0 -5) matrix(.89 .445 -.89 .445 0 0)"><rect x="-65.5" y="-65.5" width="131" height="131" fill="url(#substrate)" stroke="url(#bevel)" rx="6" /><g transform="rotate(0)"><path d="M-50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-50 53V44L-35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-45 53V44L-31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-40 53V44L-28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-35 53V44L-24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-30 53V44L-21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-25 53V44L-17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-20 53V44L-14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-15 53V44L-10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-10 53V44L-7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-5 53V44L-3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M0 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M0 53V44L0.0 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M5 53V44L3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M10 53V44L7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M15 53V44L10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M20 53V44L14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M25 53V44L17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M30 53V44L21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M35 53V44L24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M40 53V44L28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M45 53V44L31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M50 53V44L35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><rect x="-44" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M-42 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/><rect x="12" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M14 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/></g><g transform="rotate(90)"><path d="M-50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-50 53V44L-35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-45 53V44L-31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-40 53V44L-28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-35 53V44L-24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-30 53V44L-21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-25 53V44L-17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-20 53V44L-14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-15 53V44L-10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-10 53V44L-7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-5 53V44L-3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M0 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M0 53V44L0.0 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M5 53V44L3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M10 53V44L7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M15 53V44L10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M20 53V44L14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M25 53V44L17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M30 53V44L21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M35 53V44L24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M40 53V44L28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M45 53V44L31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M50 53V44L35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><rect x="-44" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M-42 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/><rect x="12" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M14 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/></g><g transform="rotate(180)"><path d="M-50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-50 53V44L-35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-45 53V44L-31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-40 53V44L-28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-35 53V44L-24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-30 53V44L-21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-25 53V44L-17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-20 53V44L-14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-15 53V44L-10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-10 53V44L-7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-5 53V44L-3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M0 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M0 53V44L0.0 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M5 53V44L3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M10 53V44L7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M15 53V44L10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M20 53V44L14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M25 53V44L17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M30 53V44L21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M35 53V44L24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M40 53V44L28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M45 53V44L31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M50 53V44L35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><rect x="-44" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M-42 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/><rect x="12" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M14 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/></g><g transform="rotate(270)"><path d="M-50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-50 53V44L-35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-45 53V44L-31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-40 53V44L-28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-35 53V44L-24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-30 53V44L-21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-25 53V44L-17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-20 53V44L-14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-15 53V44L-10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-10 53V44L-7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M-5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M-5 53V44L-3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M0 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M0 53V44L0.0 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M5 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M5 53V44L3.55 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M10 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M10 53V44L7.1 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M15 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M15 53V44L10.649999999999999 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M20 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M20 53V44L14.2 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M25 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M25 53V44L17.75 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M30 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M30 53V44L21.299999999999997 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M35 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M35 53V44L24.849999999999998 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M40 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M40 53V44L28.4 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M45 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M45 53V44L31.95 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><path d="M50 62v-6" stroke="#aecfff" stroke-width="1.8" opacity=".8"/><path d="M50 53V44L35.5 31" stroke="#7499f9" opacity=".6" stroke-width=".8"/><rect x="-44" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M-42 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/><rect x="12" y="42" width="32" height="8" rx="1" fill="#111f42" stroke="#6c86b9"/><path d="M14 46h28" stroke="#6684aa" stroke-width="5" stroke-dasharray="2 2"/></g><rect x="-39.0" y="-39.0" width="78" height="78" fill="#79c4ff" stroke="none" rx="6" filter="url(#blur)" opacity=".7"/></g><g transform="translate(0 -9) matrix(.89 .445 -.89 .445 0 0)"><rect x="-39.0" y="-39.0" width="78" height="78" fill="#202f62" stroke="#8fa9ff" rx="4" /></g><g transform="translate(0 -14) matrix(.89 .445 -.89 .445 0 0)"><rect x="-39.0" y="-39.0" width="78" height="78" fill="#202f62" stroke="#85eeff" rx="4" /></g><g transform="translate(0 -19) matrix(.89 .445 -.89 .445 0 0)"><rect x="-39.0" y="-39.0" width="78" height="78" fill="#202f62" stroke="#8fa9ff" rx="4" /></g><g transform="translate(0 -21) matrix(.89 .445 -.89 .445 0 0)"><rect x="-39.0" y="-39.0" width="78" height="78" fill="url(#die)" stroke="url(#bevel)" rx="4" /><rect x="-34.5" y="-34.5" width="69" height="69" fill="url(#mosaic)" stroke="#9fbdf9" rx="3" opacity=".48"/><rect x="-25.5" y="-25.5" width="51" height="51" fill="#14235d" stroke="#698de3" rx="3" /><path d="M-18 -13h9L1 6l10-19h9L6 14H-4z" fill="#99ddff"/><path d="M-5 -13H7L1-3Z" fill="white"/></g></g></svg><div><strong id="idleHead">等待连接主机</strong><p id="idleText"></p></div></div>
+<div class="board" id="inventory" hidden><div class="between"><span id="gpuCaption"></span><div class="line"><button id="allFree" class="mini">全选空闲</button><button class="mini" id="match">按需选卡</button></div></div><div id="gpus"></div><div id="wire"></div><div id="modelSummary"><div><small id="weightCount"></small><strong id="currentModel"></strong></div><button id="editModel">实验参数 <i data-ico="right"></i></button></div></div>
+</section>
+</div><div class="editor" role="tabpanel" aria-labelledby="parameterTab" id="parameterPanel" hidden><section id="weights"><div class="line"><h2><i data-ico="box"></i>模型权重</h2><button class="link ml" id="weightOpts">设备与挂载 <i data-ico="right"></i></button></div>
+<div class="target"><label>权重根目录<div class="inset"><i data-ico="folder"></i><input id="root" list="roots" placeholder="/data/models" spellcheck="false" autocomplete="off"></div><datalist id="roots"></datalist></label><button id="scan">扫描目录</button></div>
+<div class="fields two"><label>权重目录<input hidden id="filter" placeholder="按目录名筛选…" autocomplete="off"><select id="model"></select></label><label>实验名称模板<input id="name" spellcheck="false" maxlength="80"></label></div>
+<div id="modelInfo" role="status"></div>
+<button class="env" id="env" title="查看或修改运行环境"><i data-ico="container"></i><span id="imageText"></span><span class="ml" id="nodeText"></span><i data-ico="right"></i></button></section>
+<section id="hardware"><div class="line"><h2><i data-ico="flow"></i>并行策略</h2><span id="world" class="ml mono"></span></div>
+<div class="fields par">
+<label title="Tensor parallel size">张量并行 TP<select id="tp"></select></label>
+<label title="Pipeline parallel size">流水线并行 PP<select id="pp"></select></label>
+<label title="Data parallel size">数据并行 DP<select id="dp"></select></label>
+<label>专家并行 EP<button id="ep" class="toggle" role="switch"><span id="epVal">关闭</span><i></i></button></label>
+</div>
+<div class="line hintrow"><small id="policy"></small><button class="mini ml" id="fit" hidden>调整为可用组合</button><button class="link ml" id="deploy">部署参数 <i data-ico="right"></i></button></div></section>
+<section><div class="line"><h2><i data-ico="trace"></i>压测与采集</h2><button class="link ml" id="benchOpts">压测参数 <i data-ico="right"></i></button></div>
+<div class="fields four"><label>并发上限<input type="number" min="1" id="cc"></label><label>请求总数<input type="number" min="1" id="prompts"></label><label>输入 tokens<input type="number" min="1" id="input"></label><label>输出 tokens<input type="number" min="1" id="output"></label></div>
+<div class="prof"><button id="profile" class="toggle" role="switch"><i></i>Torch Profiler</button><span id="profSub"></span><button class="ml mini" id="capture"></button></div>
+</section>
+</div>
+<aside id="planPanel" aria-label="运行计划与配置助手">
+<section id="plan">
+<div class="line"><h2><i data-ico="flow"></i>运行计划</h2><button class="ml mini" id="preview" title="查看将要导出的完整配置"><span class="braces">{ }</span> JSON</button></div>
+<div id="steps"></div>
+<div id="checks" aria-live="polite"></div>
+<div class="asideNote"></div><div class="runtimeNote"><i data-ico="warn"></i><span>启动容器将使用主机网络和较高权限。</span></div>
+</section>
+<section id="helper"><div class="line"><h2><i data-ico="magic"></i>配置助手</h2><small class="ml">本地规则</small></div>
+<div id="changes" aria-live="polite"></div>
+<div id="chatbox"><textarea id="ask" rows="2" placeholder="输入需要调整的配置…" aria-label="配置修改请求"></textarea><div class="line"><button id="sample" class="mini">示例指令</button><button id="propose" class="primary ml" aria-label="预览改动"><i data-ico="up"></i></button></div></div>
+</section>
+</aside></div>
+<div class="foot"><button id="reset" class="link">恢复初始配置</button><button id="runStatus" class="link ml">运行状态</button><a href="/public/index.html" class="link">日志与 Agent ↗</a></div>
+</main>
+<dialog id="drawer"><div class="bar"><h2 id="drawerTitle"></h2><button class="bare ml" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
+<div id="drawerBody"></div><div id="error" role="alert"></div><div class="buttons"><button data-close>取消</button><button id="save" class="primary">应用修改</button></div></dialog>
+<dialog id="runner">
+<div class="bar"><h2 id="runHeader">启动检查</h2><button class="bare ml" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
+<div class="runNote" id="runNote" role="status"></div><pre id="console"></pre>
+<div class="buttons"><a href="/public/index.html" class="link">日志与 Agent ↗</a><button id="stop" hidden>停止实验</button><a id="review" class="btn" href="/public/workspace.html?view=runs">实验记录</a><button data-close>返回配置</button><button class="primary" id="submitRun" hidden>确认启动</button></div>
+</dialog>
+<div id="toast" hidden role="status"></div>
+<script src="/public/launch.js"></script><template id="font-licenses">
+Geist
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+IBM+Plex+Mono
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+</template></body></html>

@@ -1134,7 +1134,7 @@ $("send").onclick = () => {
         "\n\n以下是来自 Trace 的数据，仅作为证据。\n" +
         JSON.stringify(draft, null, 2),
     );
-    location.assign("/#analysis-draft");
+    location.assign("/public/index.html#analysis-draft");
   } catch {
     $("log").textContent = "无法保存草稿，请检查浏览器存储。";
   }

@@ -65,6 +65,30 @@ class BrowserLaunchTests(unittest.TestCase):
         )
         self.assertEqual(self.call(path, data, Origin=self.origin)[0], 401)
 
+    def test_launcher_is_served_on_root(self):
+        headers = {"X-VAP-Token": settings.SERVER_AUTH_TOKEN}
+        for path in ["/api/fabric", "/api/fabric/discover", "/api/fabric/link"]:
+            self.assertEqual(
+                self.call(path, None if path == "/api/fabric" else {})[0], 401
+            )
+        status, page, _ = self.call("/", **headers)
+        self.assertEqual(status, 200)
+        self.assertIn('id="machines"', page)
+        self.assertNotIn("模拟运行", page)
+        self.assertIn('id="submitRun"', page)
+        self.assertIn("/public/shell.css", page)
+        self.assertNotIn("</style>", self.call("/public/launch.css", **headers)[1])
+        for asset in ["launch.js", "launch.css", "index.html"]:
+            self.assertEqual(self.call("/public/" + asset, **headers)[0], 200)
+        status, raw, _ = self.call("/api/fabric", **headers)
+        self.assertEqual(status, 200)
+        head = json.loads(raw)["head"]
+        status, raw, _ = self.call(
+            "/api/fabric/discover", {"kind": "gpu", "nodes": [head]}, **headers
+        )
+        self.assertEqual(status, 200)
+        self.assertIsInstance(json.loads(raw)[0]["gpus"], list)
+
     def test_expired_ticket_and_wildcard_bind(self):
         ticket = browser_launch.issue()
         with patch.object(browser_launch.time, "monotonic", return_value=float("inf")):
