@@ -1,13 +1,13 @@
 import gzip
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
+from pathlib import Path
+from unittest.mock import patch
 
-from vap.server import library, settings
+from vap.server import library, settings, trace_import
 from vap.server.analysis import list_profile_runs
 
 
@@ -34,14 +34,16 @@ class LibraryTest(unittest.TestCase):
         ).encode()
 
     def upload(self, body, name="rank0.json"):
-        return library.upload(io.BytesIO(body), len(body), "name=" + name)
+        return trace_import.upload(
+            io.BytesIO(body), len(body), logs=self.logs, name=name
+        )
 
     def test_raw(self):
         result = self.upload(self.data)
         self.assertFalse(result["annotated"])
         r = self.logs / result["run"]
         self.assertEqual(list_profile_runs({})["runs"][0]["rank_traces"], 1)
-        d = library.source_workspace(r, library.import_info(r))
+        d = library.layers(dict(run_dir=r.name, workspace=True))
         self.assertEqual(d["event_count"], 1)
         self.assertTrue(d["source_only"])
         self.assertEqual(
@@ -52,6 +54,29 @@ class LibraryTest(unittest.TestCase):
             library.from_measurements(
                 dict(hardware="gpu", runs=[dict(run=r.name, repeat="p1")])
             )
+
+    def test_catalog_includes_workspace_metadata_without_changing_the_agent_contract(
+        self,
+    ):
+        self.upload(self.data)
+        catalog = library.catalog()
+        self.assertEqual(len(catalog["runs"]), 1)
+        self.assertFalse(catalog["runs"][0]["timed"])
+        self.assertFalse(catalog["runs"][0]["compare"])
+        self.assertNotIn("timed", list_profile_runs({})["runs"][0])
+
+    def test_transport_independent_import_and_short_body_cleanup(self):
+        other = Path(self.tmp.name) / "other"
+        with self.assertRaises(ValueError):
+            trace_import.upload(
+                io.BytesIO(self.data), len(self.data) + 1, logs=other, name="trace.json"
+            )
+        self.assertFalse(list(other.iterdir()))
+        result = trace_import.upload(
+            io.BytesIO(self.data), len(self.data), logs=other, name="trace.json"
+        )
+        self.assertTrue((other / result["run"]).is_dir())
+        self.assertFalse(library.catalog()["runs"])
 
     def test_zip(self):
         b = io.BytesIO()

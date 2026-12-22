@@ -30,6 +30,7 @@ def validate_runtime_assets() -> None:
         ASSET_DIR / "public" / "favicon.svg",
         ASSET_DIR / "public" / "workspace.html",
         ASSET_DIR / "public" / "workspace.js",
+        ASSET_DIR / "public" / "library.js",
         ASSET_DIR / "public" / "workspace.css",
         ASSET_DIR / "public" / "scaling.js",
         ASSET_DIR / "public" / "decisions.js",

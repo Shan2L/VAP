@@ -269,21 +269,7 @@
       </div>
     </div>
   </dialog>
-  <dialog id="library" aria-labelledby="libTitle">
-    <div class="row"><h2 id="libTitle">实验记录</h2><button class="ml" id="libReload">刷新</button><button id="libClose">关闭</button></div>
-    <div class="libPanel">
-       <div class="row"><strong>导入一次采集</strong><label class="ml">模型层数 <input id="libLayers" type="number" min="1" max="1024" placeholder="可选"></label><button id="libPick" class="libPrimary">导入 Trace</button><input type="file" id="libFile" accept=".json,.gz,.zip" hidden></div>
-       <p>单卡选 JSON 或 JSON.GZ，多卡选包含各 Rank 原始 .trace.json 或 .trace.json.gz 的 ZIP。上限 2 GiB，导入后保存在本机。缺少步标记或模型层数时仅浏览事件。</p>
-    </div>
-    <div class="row" id="libReports" hidden><strong>实测报告</strong><select id="libReport" class="ml" aria-label="实测报告"></select><button id="libShow">查看扩展诊断</button></div>
-    <div id="libFeedback" role="status"></div>
-    <div class="row"><strong>最近运行</strong><span id="libCount"></span></div>
-    <div id="libList"></div>
-    <div id="libBench" hidden>
-      <p>勾选相同硬件上的无采集计时。相同轮次的不同 TP 填同一编号，例如 p1。每次重复使用新的编号。</p>
-      <div class="row"><input id="libHardware" placeholder="硬件型号与环境标识" aria-label="硬件型号与环境标识" maxlength="100"><button class="libPrimary ml" id="libGenerate">生成扩展诊断</button></div>
-    </div>
-  </dialog>
+  <dialog id="library" aria-labelledby="libTitle"></dialog>
   <dialog id="help">
     <button onclick="this.parentNode.close()">关闭</button>
     <p>

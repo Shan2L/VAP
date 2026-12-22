@@ -8,6 +8,26 @@ permissions:
   contents: read
 
 jobs:
+  workspace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify experiment library and shipped JS
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+          git diff --exit-code -- ../public/library.js
+      - name: Verify analysis models
+        run: |
+          node tests/kernel_gap.cjs
+          node tests/critical_model.cjs
+          node tests/scaling_decisions.cjs
+
   test:
     runs-on: ubuntu-latest
     steps:

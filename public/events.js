@@ -490,6 +490,7 @@ const eventBrowser = (() => {
       !D ||
       $("pair").hidden ||
       $("help").open ||
+      $("library").open ||
       $("runOptions").open ||
       e.target.matches("input,textarea,select") ||
       e.altKey ||

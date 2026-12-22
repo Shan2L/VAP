@@ -1,4 +1,4 @@
-(() => {
+const scalingReports = (() => {
   function tabs(id, i) {
     [...$(id).children].forEach((b, j) => {
       if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", i === j);
@@ -728,92 +728,98 @@
     plot();
   }
   $("workload").onchange = selectGroup;
+  let version = 0;
+  function accept(d) {
+    // Keep the previous valid report on screen until this one passes validation.
+    if (d.goal && !dc.validGoal(d.goal)) throw Error("目标参数无效");
+    if (
+      d.schema_version !== 1 ||
+      !Array.isArray(d.groups) ||
+      !d.groups.length ||
+      !Array.isArray(d.issues)
+    )
+      throw Error("需要有效的 VAP scaling.json v1 和至少一组计时。");
+    for (const g of d.groups) {
+      if (
+        !Array.isArray(g.configurations) ||
+        !g.configurations.length ||
+        !Array.isArray(g.comparisons) ||
+        !g.workload
+      )
+        throw Error("配置列表缺失");
+      for (const p of g.configurations) {
+        if (
+          !p.runs?.every?.(
+            (r) => r.attainment == null || Number.isFinite(r.attainment),
+          ) ||
+          !Number.isSafeInteger(p.tp) ||
+          p.tp < 1 ||
+          ![p.output_tps, p.per_gpu].every(
+            (x) => Number.isFinite(x) && x > 0,
+          ) ||
+          !Number.isFinite(p.spread_pct) ||
+          !Array.isArray(p.blocked) ||
+          !Array.isArray(p.decode) ||
+          !Array.isArray(p.runs) ||
+          p.runs.some(
+            (r) => !Number.isFinite(r.output_tps) || !Array.isArray(r.warnings),
+          ) ||
+          p.decode.some((x) => !Number.isFinite(x.active)) ||
+          (!p.blocked.length && !Number.isFinite(p.ttft_p95_s))
+        )
+          throw Error("配置缺少测量数据");
+      }
+      dc.validate(g);
+      for (const row of g.comparisons)
+        if (
+          ![
+            row.base_tp,
+            row.target_tp,
+            row.speedup,
+            row.efficiency,
+            row.above_linear_tps,
+          ].every(Number.isFinite) ||
+          !Array.isArray(row.findings)
+        )
+          throw Error("相邻档对比不完整");
+    }
+    ++version;
+    $("importError").textContent = "";
+    report = d;
+    $("workload").replaceChildren(
+      ...d.groups.map(
+        ({ workload: w }, i) =>
+          new Option(
+            i +
+              1 +
+              " · " +
+              w.model +
+              " · C" +
+              w.concurrency +
+              " · " +
+              w.hardware,
+            i,
+          ),
+      ),
+    );
+    $("workload").hidden = d.groups.length < 2;
+    selectGroup();
+  }
   $("file").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const current = ++version;
     e.target.value = "";
-    $("importError").textContent = "";
-    $("assess").hidden = $("sweep").hidden = $("workload").hidden = true;
-    points = [];
     try {
       if (file.size > 32 * 1024 * 1024) throw Error("报告超出 32 MiB");
       const d = JSON.parse(await file.text());
-      if (d.goal && !dc.validGoal(d.goal)) throw Error("目标参数无效");
-      if (
-        d.schema_version !== 1 ||
-        !Array.isArray(d.groups) ||
-        !d.groups.length ||
-        !Array.isArray(d.issues)
-      )
-        throw Error("需要有效的 VAP scaling.json v1 和至少一组计时。");
-      for (const g of d.groups) {
-        if (
-          !Array.isArray(g.configurations) ||
-          !g.configurations.length ||
-          !Array.isArray(g.comparisons) ||
-          !g.workload
-        )
-          throw Error("配置列表缺失");
-        for (const p of g.configurations) {
-          if (
-            !p.runs?.every?.(
-              (r) => r.attainment == null || Number.isFinite(r.attainment),
-            ) ||
-            !Number.isSafeInteger(p.tp) ||
-            p.tp < 1 ||
-            ![p.output_tps, p.per_gpu].every(
-              (x) => Number.isFinite(x) && x > 0,
-            ) ||
-            !Number.isFinite(p.spread_pct) ||
-            !Array.isArray(p.blocked) ||
-            !Array.isArray(p.decode) ||
-            !Array.isArray(p.runs) ||
-            p.runs.some(
-              (r) =>
-                !Number.isFinite(r.output_tps) || !Array.isArray(r.warnings),
-            ) ||
-            p.decode.some((x) => !Number.isFinite(x.active)) ||
-            (!p.blocked.length && !Number.isFinite(p.ttft_p95_s))
-          )
-            throw Error("配置缺少测量数据");
-        }
-        dc.validate(g);
-        for (const row of g.comparisons)
-          if (
-            ![
-              row.base_tp,
-              row.target_tp,
-              row.speedup,
-              row.efficiency,
-              row.above_linear_tps,
-            ].every(Number.isFinite) ||
-            !Array.isArray(row.findings)
-          )
-            throw Error("相邻档对比不完整");
-      }
-      report = d;
-      $("workload").replaceChildren(
-        ...d.groups.map(
-          ({ workload: w }, i) =>
-            new Option(
-              i +
-                1 +
-                " · " +
-                w.model +
-                " · C" +
-                w.concurrency +
-                " · " +
-                w.hardware,
-              i,
-            ),
-        ),
-      );
-      $("workload").hidden = d.groups.length < 2;
-      selectGroup();
+      if (current === version) accept(d);
     } catch (err) {
-      $("importError").textContent = "无法导入 · " + err.message;
-      $("assess").hidden = $("sweep").hidden = true;
-      $("scope").textContent = "请检查报告格式。";
+      if (current !== version) return;
+      $("importError").textContent =
+        "无法导入 · " +
+        err.message +
+        (points.length ? "。仍显示上一份报告。" : "");
     }
   };
   select("modes", (i) => {
@@ -831,6 +837,7 @@
       $("lab").hidden ||
       $("sweep").hidden ||
       $("help").open ||
+      $("library").open ||
       $("decision").open ||
       e.target.matches("input,select") ||
       !["ArrowLeft", "ArrowRight"].includes(e.key)
@@ -847,4 +854,5 @@
   new ResizeObserver(() => {
     if (points.length && !$("sweep").hidden) plot();
   }).observe($("plot"));
+  return { accept, loaded: () => points.length > 0 };
 })();

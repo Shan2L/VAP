@@ -17,9 +17,10 @@ from vap.analysis import attribution as ta
 from vap.analysis import report as ar
 from vap.analysis import tuning_evidence
 from vap.analysis.trace_identity import trace_signature, trace_version
-from vap.server import library, settings
+from vap.server import settings
 from vap.server.artifacts import read_current_log_file
 from vap.server.artifacts import resolve_profile_archive_run_dir as resolve_run_dir
+from vap.server.trace_import import import_info
 
 
 def get_agent_runtime():
@@ -91,7 +92,7 @@ def run_attribution(
     if not trace_files:
         raise ValueError(f"Run {run_dir.name} has no PyTorch trace files")
     info = ta.run_model_info(run_dir)
-    imported = library.import_info(run_dir)
+    imported = import_info(run_dir)
     num_layers = bounded_int_arg(
         args,
         "num_layers",
@@ -530,7 +531,7 @@ def list_profile_runs(args: dict[str, Any], *, workspace=False) -> dict[str, Any
         profile_dir = run_dir / "vllm-profile"
         traces = ta.select_trace_files(profile_dir)[0] if profile_dir.is_dir() else []
         topology = info["topology"] or {}
-        imported = library.import_info(run_dir)
+        imported = import_info(run_dir)
         runs.append(
             {
                 "run_dir": run_dir.name,

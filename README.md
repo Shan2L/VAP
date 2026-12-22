@@ -18,6 +18,7 @@ The project includes:
 - `vap/main.py`: vLLM deployment, benchmark, Torch Profiler, TensorBoard, and Perfetto.
 - `vap/agent/`: optional LLM agent and approval tools.
 - `public/index.html`: browser UI for editing configs, validating resources, starting/stopping runs, viewing logs, and downloading trace archives.
+- `frontend/` contains the [experiment library and build instructions](frontend/README.md). The Linux package includes the compiled browser assets.
 - `example-config.json`: example configuration template.
 
 ## Setup

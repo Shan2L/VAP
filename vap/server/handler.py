@@ -13,10 +13,9 @@ from urllib.parse import parse_qs, urlparse
 from vap.agent.analysis import resolve_latest_trace
 from vap.agent.tools import get_agent_runtime, get_agent_status_payload
 from vap.config import VAPConfig
-from vap.server import library, pairing, settings
+from vap.server import library, pairing, settings, trace_import
 from vap.server.analysis import (
     ATTRIBUTION_FILE_TYPES,
-    analyze_run,
     attribution_file,
     compare_two_runs,
     list_profile_runs,
@@ -151,14 +150,7 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             self.handle_attribution_file(parsed.query)
             return
         if parsed.path == "/api/library":
-            self.send_json(
-                {
-                    "reports": library.reports(),
-                    "runs": list_profile_runs({"limit": 50}, workspace=True)["runs"],
-                    "gpu": Path("/dev/kfd").exists() and Path("/dev/dri").is_dir(),
-                    "docker": Path("/var/run/docker.sock").exists(),
-                }
-            )
+            self.send_json(library.catalog())
             return
         if parsed.path == "/api/analysis/runs":
             self.send_json(list_profile_runs({"limit": 50}, workspace=True))
@@ -200,11 +192,14 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
             try:
+                fields = parse_qs(parsed.query)
                 self.send_json(
-                    library.upload(
+                    trace_import.upload(
                         self.rfile,
                         int(self.headers.get("Content-Length", 0)),
-                        parsed.query,
+                        logs=settings.LOGS_DIR,
+                        name=fields.get("name", [""])[0],
+                        depth=int(fields.get("layers", ["0"])[0]),
                     )
                 )
             except (
@@ -538,30 +533,10 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             send({"type": "error", "message": str(exc)})
 
     def handle_scaling(self) -> None:
-        args = self.read_json_body()
-        result = (
-            library.read_report(args["report"])
-            if "report" in args
-            else library.from_measurements(args)
-        )
-        self.send_json(result)
+        self.send_json(library.scaling(self.read_json_body()))
 
     def handle_analysis_layers(self) -> None:
-        args = self.read_json_body()
-        if args.get("workspace") is True and args.get("run_dir"):
-            from vap.server.analysis import resolve_run_dir
-
-            run = resolve_run_dir(args["run_dir"])
-            info = library.import_info(run)
-            if info and (
-                not info["annotated"] or not (args.get("num_layers") or info["layers"])
-            ):
-                self.send_json(library.source_workspace(run, info))
-                return
-        payload, report = analyze_run(args)
-        self.send_json(
-            {**payload, "report_markdown": report.read_text(encoding="utf-8")}
-        )
+        self.send_json(library.layers(self.read_json_body()))
 
     def handle_investigation(self) -> None:
         args = self.read_json_body()

@@ -19,7 +19,7 @@ include = ["vap*"]
 
 [tool.setuptools.data-files]
 "share/vap" = ["example-config.json", "uninstall.sh"]
-"share/vap/public" = ["public/index.html", "public/favicon.svg", "public/workspace.html", "public/workspace.css", "public/workspace.js", "public/scaling.js", "public/decisions.js", "public/events.js", "public/diagnostics.js", "public/critical.js", "public/kernel-gap.js", "public/shell.css"]
+"share/vap/public" = ["public/index.html", "public/favicon.svg", "public/workspace.html", "public/workspace.css", "public/workspace.js", "public/library.js", "public/scaling.js", "public/decisions.js", "public/events.js", "public/diagnostics.js", "public/critical.js", "public/kernel-gap.js", "public/shell.css"]
 "share/vap/skills/TorchProfilerTraceSkill" = [
     "skills/TorchProfilerTraceSkill/LICENSE",
     "skills/TorchProfilerTraceSkill/NOTICE.md",

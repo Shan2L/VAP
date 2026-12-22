@@ -1819,34 +1819,13 @@ $("compare").onclick = () => {
         : location.pathname,
     );
 };
-const libraryView = (() => {
-  const dialog = $("library"),
-    msg = $("libFeedback"),
-    list = $("libList");
-  let busy = false,
-    loaded = false;
-  const query = new URLSearchParams(location.search);
+// Only this adapter knows about both the existing trace workspace and the run picker.
+const runPicker = (() => {
+  const dialog = $("library");
   const onServer = location.pathname === "/public/workspace.html";
-  async function action(fn) {
-    if (busy) return;
-    busy = true;
-    msg.textContent = "正在读取…";
-    dialog.setAttribute("aria-busy", "true");
-    try {
-      await fn();
-      msg.textContent = "";
-    } catch (e) {
-      msg.textContent = e.message;
-      if (!dialog.open) $("message").textContent = e.message;
-    } finally {
-      busy = false;
-      dialog.removeAttribute("aria-busy");
-    }
-  }
-  function close() {
-    dialog.close();
-    if (new URLSearchParams(location.search).get("view") === "runs")
-      history.replaceState(null, "", location.pathname);
+  let generation = 0;
+  function cancelAutoReport() {
+    generation++;
   }
   async function analyzeRun(id, refresh = true) {
     if (refresh) await loadRuns();
@@ -1857,175 +1836,85 @@ const libraryView = (() => {
     configureRuns(false);
     $("target").value = id;
     ensurePair();
-    close();
+    dialog.close();
     if ($("pair").hidden) switchView(false);
     history.replaceState(null, "", "?run=" + encodeURIComponent(id));
     $("selectRuns").requestSubmit();
   }
-  function render(data) {
-    const { runs, reports } = data;
-    $("libReports").hidden = !reports.length;
-    $("libReport").replaceChildren(
-      ...reports.map((name) => new Option(name, name)),
-    );
-    $("libBench").hidden = !runs.some((r) => r.timed);
-    $("libCount").textContent = runs.length + " 条 · 最多显示 50 条";
-    list.replaceChildren();
-    if (!runs.length)
-      list.textContent = "还没有运行。可以导入 Trace，或从实验启动页开始。";
-    for (const r of runs) {
-      const row = document.createElement("article");
-      row.className = "row";
-      const title = document.createElement("div"),
-        desc = document.createElement("small");
-      title.className = "libName";
-      title.textContent = [r.model || r.run_dir, r.parallel]
-        .filter(Boolean)
-        .join(" · ");
-      desc.textContent = [
-        r.model ? r.run_dir : "",
-        r.source,
-        new Date(r.updated * 1000).toLocaleString(),
-        r.rank_traces + " 个 Trace",
-        r.timed ? "含计时文件" : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      title.append(desc);
-      row.append(title);
-      if (r.timed) {
-        const check = document.createElement("input"),
-          repeat = document.createElement("input");
-        check.type = "checkbox";
-        check.value = r.run_dir;
-        check.setAttribute("aria-label", "选择 " + r.run_dir);
-        repeat.type = "text";
-        repeat.placeholder = "轮次";
-        repeat.maxLength = 40;
-        repeat.disabled = true;
-        repeat.setAttribute("aria-label", r.run_dir + " 轮次");
-        check.onchange = () => {
-          repeat.disabled = !check.checked;
-          if (check.checked) repeat.focus();
-        };
-        row.prepend(check);
-        row.append(repeat);
-      }
-      if (r.rank_traces) {
-        const button = document.createElement("button"),
-          link = document.createElement("a");
-        link.href =
-          "/api/profile/archive?run_dir=" + encodeURIComponent(r.run_dir);
-        link.textContent = "下载 Trace";
-        button.textContent = "查看分析";
-        button.onclick = () => action(() => analyzeRun(r.run_dir));
-        row.append(link, button);
-      }
-      list.append(row);
-    }
-  }
-  function open() {
-    dialog.showModal();
-    action(async () => render(await loadJSON("/api/library")));
-  }
-  async function report(params) {
-    const d = await loadJSON("/api/library/scaling", params);
-    close();
+  function showReport(data) {
+    scalingReports.accept(data);
+    dialog.close();
     switchView(true);
     history.replaceState(null, "", "?view=scaling");
-    await $("file").onchange({
-      target: {
-        files: [new File([JSON.stringify(d)], params.report || "scaling.json")],
-      },
-    });
-    loaded = !$("importError").textContent;
+  }
+  async function open() {
+    cancelAutoReport();
+    if (dialog.open) return;
+    try {
+      const { mount } = await import("./library.js");
+      if (dialog.open) return;
+      dialog.showModal();
+      mount(dialog, {
+        onRun: (id) => analyzeRun(id),
+        onReport: showReport,
+        onClose: () => dialog.close(),
+      });
+    } catch (e) {
+      dialog.close();
+      $($("pair").hidden ? "importError" : "message").textContent =
+        "无法加载实验记录 · " + e.message;
+    }
   }
   async function scaling() {
-    if (!onServer || loaded) return;
-    loaded = true;
+    if (!onServer || scalingReports.loaded()) return;
+    const id = ++generation;
+    const current = () =>
+      id === generation &&
+      !$("lab").hidden &&
+      !dialog.open &&
+      !scalingReports.loaded();
     try {
       const { reports } = await loadJSON("/api/library");
-      if (
-        reports.length === 1 &&
-        !$("lab").hidden &&
-        $("workload").hidden &&
-        !dialog.open
-      )
-        await report({ report: reports[0] });
-      else loaded = false;
+      if (reports.length !== 1 || !current()) return;
+      const data = await loadJSON("/api/library/scaling", {
+        report: reports[0],
+      });
+      if (current()) showReport(data);
     } catch (e) {
-      loaded = false;
-      $("importError").textContent = e.message;
+      if (current()) $("importError").textContent = e.message;
     }
   }
   async function init() {
     if (!onServer) return;
     $("runsTab").hidden = false;
     $("runsTab").onclick = open;
-    $("libClose").onclick = close;
-    $("libReload").onclick = open;
-    $("libShow").onclick = () =>
-      action(() => report({ report: $("libReport").value }));
-    $("file").addEventListener("change", () => (loaded = true));
-    $("libGenerate").onclick = () =>
-      action(() => {
-        const runs = Array.from(
-          list.querySelectorAll("input:checked"),
-          (el) => ({
-            run: el.value,
-            repeat: el
-              .closest("article")
-              .querySelector("input[type=text]")
-              .value.trim(),
-          }),
-        );
-        if (!runs.length || runs.some((r) => !r.repeat))
-          throw Error("请勾选运行，并填写每条记录的轮次。");
-        return report({ runs, hardware: $("libHardware").value });
-      });
-    $("libPick").onclick = () => {
-      if (!busy && $("libLayers").reportValidity()) $("libFile").click();
-    };
-    $("libFile").onchange = () =>
-      action(async () => {
-        const f = $("libFile").files[0];
-        $("libFile").value = "";
-        if (!f) return;
-        if (!f.size || f.size > 2 * 1024 ** 3)
-          throw Error("请选择非空文件，最大 2 GiB。");
-        msg.textContent = "正在上传并校验 GPU 事件，请稍候…";
-        const params = new URLSearchParams({
-          name: f.name,
-          layers: $("libLayers").value || "0",
-        });
-        const res = await fetch("/api/library/import?" + params, {
-          method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
-          body: f,
-        });
-        const data = await res.json();
-        if (!res.ok) throw Error(data.message || "导入失败");
-        await analyzeRun(data.run);
-      });
-    const view = query.get("view");
-    if (view === "runs") open();
-    else if (view === "scaling") await scaling();
-    else if (query.has("run"))
-      await action(() => analyzeRun(query.get("run"), false));
-    else if (!runList.length) open();
+    dialog.addEventListener("close", () => {
+      if (new URLSearchParams(location.search).get("view") === "runs")
+        history.replaceState(null, "", location.pathname);
+    });
+    $("file").addEventListener("change", cancelAutoReport);
+    const query = new URLSearchParams(location.search);
+    if (query.get("view") === "runs") await open();
+    else if (query.get("view") === "scaling") await scaling();
+    else if (query.has("run")) {
+      try {
+        await analyzeRun(query.get("run"), false);
+      } catch (err) {
+        $("message").textContent = err.message;
+      }
+    } else if (!runList.length) await open();
   }
   return { init, scaling };
 })();
-
 $("scaling").onclick = () => {
   switchView(true);
   if (location.pathname === "/public/workspace.html")
     history.replaceState(null, "", "?view=scaling");
-  libraryView.scaling();
+  runPicker.scaling();
 };
 document.addEventListener("DOMContentLoaded", async () => {
   if (new URLSearchParams(location.search).get("view") === "scaling")
     switchView(true);
   await loadRuns(true);
-  await libraryView.init();
+  await runPicker.init();
 });

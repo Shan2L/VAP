@@ -4801,3 +4801,35 @@ button.kgRow[aria-pressed="true"] {
 #libReport {
   max-width: 100%;
 }
+
+#library fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+#library .libFilter {
+  margin-top: 18px;
+}
+#library input[type="search"] {
+  width: min(225px, 100%);
+}
+#library .libFilter select {
+  min-width: 95px;
+}
+#library button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+#library #libFeedback:empty {
+  display: none;
+}
+#library #libList {
+  max-height: 36vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#library #libBench {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
