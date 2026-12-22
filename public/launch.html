@@ -1,6 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VAP · 实验启动</title><link rel="stylesheet" href="/public/launch.css"><link rel="stylesheet" href="/public/shell.css">
 <body class="vapFabric">
-<header class="vapBar"><a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a><a class="nav current" aria-current="page" href="/">实验启动</a><a href="/public/workspace.html?view=scaling" class="nav">扩展诊断</a><a class="nav" href="/public/workspace.html">性能分析</a><a class="nav" href="/public/workspace.html?view=runs">实验记录</a><span class="ml status"><i class="dot"></i><span id="mode">连接中</span></span><button class="bare" id="help" aria-label="帮助"><i data-ico="help"></i></button></header>
+<header class="vapBar"><a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a><a class="nav current" aria-current="page" href="/">实验启动</a><a href="/public/workspace.html?view=scaling" class="nav">扩展诊断</a><a class="nav" href="/public/workspace.html">性能分析</a><a class="nav" href="/public/workspace.html?view=runs">实验记录</a><a class="nav toolNav" href="/public/index.html#console" title="运行、部署和压测日志"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="1.5" y="3" width="17" height="14" rx="3"/><path d="m5 7 3 3-3 3m5 0h4"/></svg>控制台</a>
+<a class="nav toolNav" href="/public/index.html#agent" title="打开 VAP Agent 对话"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M8.5 2q1 7 7.5 8-6.5 1-7.5 8Q7.5 11 1 10q6.5-1 7.5-8ZM16 1v5m-2.5-2.5h5"/></svg>Agent</a><span class="ml status"><i class="dot"></i><span id="mode">连接中</span></span><button class="bare" id="help" aria-label="帮助"><i data-ico="help"></i></button></header>
 <main><div class="bar">
 <div><div class="line"><h1>新建实验</h1><span id="dirty" hidden>已修改</span></div><div id="runTitle" class="mono"></div></div>
 <div class="actions ml"><button id="undo" title="撤销上次改动" aria-label="撤销"><i data-ico="undo"></i></button><button id="advanced"><i data-ico="tune"></i>全部参数</button><button id="import"><i data-ico="upload"></i>导入</button><input id="file" type="file" accept=".json,application/json" hidden><button id="export"><i data-ico="download"></i>导出 JSON</button><button class="primary" id="prepare" disabled><i data-ico="play"></i>校验并启动</button></div></div>
@@ -83,14 +84,14 @@
 <div id="chatbox"><textarea id="ask" rows="2" placeholder="输入需要调整的配置…" aria-label="配置修改请求"></textarea><div class="line"><button id="sample" class="mini">示例指令</button><button id="propose" class="primary ml" aria-label="预览改动"><i data-ico="up"></i></button></div></div>
 </section>
 </aside></div>
-<div class="foot"><button id="reset" class="link">恢复初始配置</button><button id="runStatus" class="link ml">运行状态</button><a href="/public/index.html" class="link">日志与 Agent ↗</a></div>
+<div class="foot"><button id="reset" class="link">恢复初始配置</button><button id="runStatus" class="link ml">运行状态</button></div>
 </main>
 <dialog id="drawer"><div class="bar"><h2 id="drawerTitle"></h2><button class="bare ml" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
 <div id="drawerBody"></div><div id="error" role="alert"></div><div class="buttons"><button data-close>取消</button><button id="save" class="primary">应用修改</button></div></dialog>
 <dialog id="runner">
 <div class="bar"><h2 id="runHeader">启动检查</h2><button class="bare ml" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
 <div class="runNote" id="runNote" role="status"></div><pre id="console"></pre>
-<div class="buttons"><a href="/public/index.html" class="link">日志与 Agent ↗</a><button id="stop" hidden>停止实验</button><a id="review" class="btn" href="/public/workspace.html?view=runs">实验记录</a><button data-close>返回配置</button><button class="primary" id="submitRun" hidden>确认启动</button></div>
+<div class="buttons"><a href="/public/index.html#console" class="link">查看完整日志 ↗</a><button id="stop" hidden>停止实验</button><a id="review" class="btn" href="/public/workspace.html?view=runs">实验记录</a><button data-close>返回配置</button><button class="primary" id="submitRun" hidden>确认启动</button></div>
 </dialog>
 <div id="toast" hidden role="status"></div>
 <script src="/public/launch.js"></script><template id="font-licenses">

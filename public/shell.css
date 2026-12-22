@@ -447,3 +447,53 @@ html[data-theme="dark"] .vapControl .workspace-tab.active:hover {
 .kgEntry:has(.kgName:not(:disabled)) {
   cursor: pointer;
 }
+
+/* Common navigation into live logs and Agent. */
+header.vapBar .toolNav { gap: 6px; }
+header.vapBar .toolNav svg {
+  width: 16px; height: 16px; fill:none; stroke:currentColor; stroke-width:1.45;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+header.vapBar .toolNav:last-of-type svg { color:var(--vap-accent); }
+.vapControl #consoleTitle, .vapControl #configEntry { display:none; }
+.vapControl[data-page="console"] #consoleTitle {display:block; margin-right:10px; font-size:16px;}
+.vapControl[data-page="console"] #configEntry {display:block; color:var(--accent); text-decoration:none; margin-right:10px; white-space:nowrap}
+.vapControl:is([data-page="agent"],[data-page="console"]) main {
+  grid-template-columns:minmax(0,1fr) !important;
+}
+.vapControl[data-page="console"] :is(.form,#btn-reload,#btn-validate,#btn-save,#btn-run),
+.vapControl:is([data-page="agent"],[data-page="console"]) .splitter,
+.vapControl[data-page="agent"] :is(.workspace-tabs,.log-panel,#launchShell .actions) {display:none;}
+.vapControl[data-page="agent"] .form { grid-template-columns:minmax(0,1fr); }
+.vapControl[data-page="agent"] main {max-width:1100px; margin-top:8px}
+.vapControl[data-page="console"] .log-panel {
+  --log-body-h:calc(100dvh - var(--header-h) - 156px);
+  height:calc(100dvh - var(--header-h) - 16px);
+}
+.vapControl .log-output:empty::before {content:"暂无日志，实验运行后将在这里显示。";color:var(--vap-dim)}
+@media(max-width:840px){
+  header.vapBar .toolNav svg { display:none }
+  header.vapBar {gap:9px}
+  header.vapBar .nav {padding:0 2px}
+  .vapFabric .vapBar .status {display:none}
+  .vapFabric .vapBar #help {margin-left:auto}
+}
+@media(max-width:650px){
+  header.vapBar { gap:7px }
+  header.vapBar .nav {font-size:11px; padding:0}
+  .vapBar #guide {font-size:0;padding-inline:5px}
+  .vapBar #guide::after {content:"?";font-size:13px}
+  .vapBar #files summary {font-size:0}
+  .vapBar #files summary::after {content:"↓";font-size:14px}
+}
+@media(max-width:450px){
+  header.vapBar .logo {font-size:0;gap:0;padding-right:5px}
+  header.vapBar .logo svg {display:block;width:18px}
+  header.vapBar {gap:6px}
+  header.vapBar .nav {font-size:10.5px}
+}
+@media(max-width:380px){
+  header.vapBar {overflow-x:auto;scrollbar-width:thin}
+  header.vapBar .logo {display:none}
+  header.vapBar .nav {flex:none}
+}

@@ -77,6 +77,13 @@ class BrowserLaunchTests(unittest.TestCase):
         self.assertIn('id="machines"', page)
         self.assertIn('id="manyHosts"', page)
         self.assertIn('id="addServer"', page)
+        for entry in (
+            page,
+            self.call("/public/workspace.html", **headers)[1],
+            self.call("/public/index.html", **headers)[1],
+        ):
+            for view in ("console", "agent"):
+                self.assertIn(f'href="/public/index.html#{view}"', entry)
         self.assertNotIn("模拟运行", page)
         self.assertIn('id="submitRun"', page)
         self.assertIn("/public/shell.css", page)
