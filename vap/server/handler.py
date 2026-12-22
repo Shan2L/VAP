@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from vap.agent.analysis import resolve_latest_trace
 from vap.agent.tools import get_agent_runtime, get_agent_status_payload
 from vap.config import VAPConfig
-from vap.server import library, pairing, settings, trace_import
+from vap.server import browser_launch, library, settings, trace_import
 from vap.server.analysis import (
     ATTRIBUTION_FILE_TYPES,
     attribution_file,
@@ -111,11 +111,11 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             self.serve_static("favicon.svg")
             return
         if (
-            parsed.path in ("/", "/public/workspace.html")
-            and pairing.local(self)
-            and not self.is_authenticated(parsed)
+            parsed.path in ("/", "/open", "/public/workspace.html")
+            and browser_launch.local(self)
+            and (parsed.path == "/open" or not self.is_authenticated(parsed))
         ):
-            pairing.page(self)
+            browser_launch.page(self)
             return
         if not self.require_authorized(parsed):
             return
@@ -182,8 +182,8 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path in ("/api/pair/begin", "/api/pair/finish", "/api/pair/approve"):
-            pairing.post(self, parsed)
+        if parsed.path in ("/api/launch/new", "/api/launch/exchange"):
+            browser_launch.post(self, parsed)
             return
         if parsed.path == "/api/library/import":
             if not self.require_authorized(parsed, require_same_origin=True):

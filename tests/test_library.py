@@ -107,24 +107,3 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(library.read_report("one.json")["schema_version"], 1)
         with self.assertRaises(ValueError):
             library.read_report("../reports/one.json")
-
-    def test_local_pairing_requires_approval_and_nonce(self):
-        from vap.server import pairing
-
-        ticket = pairing.step("begin", {})
-        self.assertFalse(pairing.step("finish", ticket)["ready"])
-        pairing.step("approve", {"code": ticket["code"]})
-        with self.assertRaises(ValueError):
-            pairing.step("finish", dict(ticket, nonce="wrong"))
-        self.assertTrue(pairing.step("finish", ticket)["ready"])
-        with self.assertRaises(ValueError):
-            pairing.step("finish", ticket)
-
-    def test_local_pairing_expires(self):
-        from vap.server import pairing
-
-        with patch.object(pairing.time, "monotonic", return_value=100):
-            ticket = pairing.step("begin", {})
-        with patch.object(pairing.time, "monotonic", return_value=221):
-            with self.assertRaises(ValueError):
-                pairing.step("approve", ticket)
