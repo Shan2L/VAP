@@ -3115,7 +3115,6 @@ async function main() {
   }
   let generation = 0,
     pollTimer,
-    lastRunning = false,
     confirmConfig = null,
     posting = false;
   function openRun(title) {
@@ -3131,8 +3130,7 @@ async function main() {
     return ++generation;
   }
   function displayState(state) {
-    lastRunning = state.running;
-    $("runStatus").textContent = state.running ? "● 实验运行中" : "运行状态";
+    window.vapDock?.update(state);
     if (!$("runner").open) return;
     $("runHeader").textContent = state.running
       ? state.stop_requested
@@ -3171,13 +3169,15 @@ async function main() {
     } catch (e) {
       if (gen !== generation) return;
       $("runNote").textContent = e.message;
-      if (!$("runner").open && !lastRunning) return;
+      if (!$("runner").open) return;
     }
     pollTimer = setTimeout(() => poll(gen), 3000);
   }
   $("runner").onclose = () => {
     confirmConfig = null;
-    poll(++generation);
+    generation++;
+    clearTimeout(pollTimer);
+    window.vapDock?.refresh();
   };
   $("runStatus").onclick = () => poll(openRun("运行状态"));
   $("prepare").onclick = async () => {
@@ -3264,7 +3264,11 @@ async function main() {
     $("runNote").textContent = stop ? "正在请求停止…" : "正在提交实验…";
     try {
       await api(stop ? "/api/run/stop" : "/api/run", payload);
-      poll(generation);
+      if (!stop && window.vapDock) {
+        $("runner").close();
+        window.vapDock.open();
+      } else if ($("runner").open) poll(generation);
+      else window.vapDock?.refresh();
     } catch (e) {
       if (gen === generation) $("runNote").textContent = e.message;
     } finally {
@@ -3369,7 +3373,7 @@ async function main() {
   if (draft?.scroll) $(workspace + "Panel").scrollTop = draft.scroll;
   if (ready() && draft?.detected?.scanning) scan();
   window.addEventListener("pagehide", saveDraft);
-  poll(generation);
+  if (!window.vapDock) poll(generation);
 }
 main().catch((e) => {
   $("mode").textContent = "加载失败";

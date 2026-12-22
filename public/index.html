@@ -6476,6 +6476,7 @@
         review.textContent="导入 Trace ↗";
       }
       applyStatusLogs(data);
+      window.vapDock?.update(data);
       const vapLogContent = logOutput.textContent || "";
       const profileReady = vapLogContent.includes("Profile archive has been saved to:");
       const perfettoStarted = vapLogContent.includes("Perfetto Trace Processor started with pid");
@@ -6888,11 +6889,13 @@
       showToast("Failed to load config: " + error.message, "error");
       fillForm({});
     });
+    document.addEventListener("vap-log-refresh", () => pollStatus().catch((error) => showToast(error.message, "error")));
     pollStatus().catch((error) => showToast(error.message, "error"));
     loadAgentStatus().catch((error) => {
       setAgentUnlocked(false, "不可用");
       showToast(error.message, "error");
     });
   </script>
+  <script src="/public/console.js"></script>
 </body>
 </html>

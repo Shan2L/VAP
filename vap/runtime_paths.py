@@ -42,6 +42,7 @@ def validate_runtime_assets() -> None:
         ASSET_DIR / "public" / "critical.js",
         ASSET_DIR / "public" / "kernel-gap.js",
         ASSET_DIR / "public" / "shell.css",
+        ASSET_DIR / "public" / "console.js",
         ASSET_DIR / "example-config.json",
         ASSET_DIR / "uninstall.sh",
         ASSET_DIR / "skills" / "TorchProfilerTraceSkill" / "queries.yaml",

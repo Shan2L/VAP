@@ -497,3 +497,14 @@ header.vapBar .toolNav:last-of-type svg { color:var(--vap-accent); }
   header.vapBar .logo {display:none}
   header.vapBar .nav {flex:none}
 }
+
+/* The log drawer reserves space rather than covering controls or trace tracks. */
+body.vapFabric {height:calc(100dvh - var(--vap-reserved,0px))}
+body.vapAnalysis {box-sizing:border-box;padding-bottom:var(--vap-reserved,0px)}
+body.vapControl[data-page="agent"] .agent-panel{height:calc(100dvh - var(--header-h) - 16px - var(--vap-reserved,0px))}
+header.vapBar .toolNav[aria-expanded=true]{color:var(--vap-accent)}
+body.vapFabric #toast {bottom:calc(20px + var(--vap-reserved,0px))}
+@media(min-width:841px){
+ body.vapFabric #layout #net{height:calc(clamp(245px,100dvh - 405px - var(--vap-reserved,0px),465px) + var(--rowHeight,0px))}
+ body.vapFabric #layout #net.withRates{height:calc(clamp(316px,100dvh - 405px - var(--vap-reserved,0px),480px) + var(--rowHeight,0px))}
+}

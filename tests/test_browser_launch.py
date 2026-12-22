@@ -82,13 +82,14 @@ class BrowserLaunchTests(unittest.TestCase):
             self.call("/public/workspace.html", **headers)[1],
             self.call("/public/index.html", **headers)[1],
         ):
+            self.assertIn('src="/public/console.js"', entry)
             for view in ("console", "agent"):
                 self.assertIn(f'href="/public/index.html#{view}"', entry)
         self.assertNotIn("模拟运行", page)
         self.assertIn('id="submitRun"', page)
         self.assertIn("/public/shell.css", page)
         self.assertNotIn("</style>", self.call("/public/launch.css", **headers)[1])
-        for asset in ["launch.js", "launch.css", "index.html"]:
+        for asset in ["launch.js", "launch.css", "index.html", "console.js"]:
             self.assertEqual(self.call("/public/" + asset, **headers)[0], 200)
         status, raw, _ = self.call("/api/fabric", **headers)
         self.assertEqual(status, 200)
