@@ -229,10 +229,17 @@ async function main() {
   }
   function commit(
     c,
-    { update = true, poolReset = false, plan = null, head = null } = {},
+    {
+      update = true,
+      poolReset = false,
+      plan = null,
+      head = null,
+      inline = false,
+      merge = false,
+    } = {},
   ) {
     validShape(c);
-    if (str(cfg) !== str(c) || poolReset || plan || head) {
+    if (!merge && (str(cfg) !== str(c) || poolReset || plan || head)) {
       historyStack.push({ cfg, pool, plan: clone(perHost), head: host() });
       if (historyStack.length > 60) historyStack.shift();
     }
@@ -253,12 +260,13 @@ async function main() {
     proposal = null;
     $("changes").replaceChildren();
     invalidate(oldConfig, c);
-    draw(update);
+    if (inline) refreshInline();
+    else draw(update);
   }
-  function change(id, value) {
+  function change(id, value, options) {
     let next = clone(cfg);
     put(next, id, value);
-    commit(next, { update: false });
+    commit(next, { update: false, ...options });
   }
   function status(c) {
     const d = c.vllm_deploy_cfg,
@@ -378,7 +386,84 @@ async function main() {
       ]);
     return rows;
   }
+  let planTimer = null;
+  // Only discovery and parallelism changes can change device eligibility.
+  let devicesBlocked = true;
+  function updateActions(check, hasModel) {
+    const invalid = check.invalid.length > 0;
+    $("prepare").disabled = devicesBlocked || invalid || custom();
+    $("export").disabled =
+      !custom() &&
+      (invalid || !val("model") || (ready() && !hasModel) || probing);
+  }
+  function refreshInline() {
+    const check = status(cfg),
+      model = current();
+    $("undo").disabled = !historyStack.length;
+    $("dirty").hidden = str(cfg) === str(initial) && !custom();
+    updateActions(check, !!model);
+    if (!model || custom()) return;
+    $("runTitle").textContent = runName() || "按时间命名";
+    clearTimeout(planTimer);
+    planTimer = setTimeout(flushPlan, 150);
+  }
+  function flushPlan() {
+    if (planTimer === null) return;
+    clearTimeout(planTimer);
+    planTimer = null;
+    if (current() && !custom()) renderPlan(status(cfg));
+  }
+  function renderPlan(check) {
+    const c = cfg,
+      b = c.vllm_bench_cfg,
+      n = check.n;
+    $("steps").innerHTML = stages()
+      .map(
+        ([t, desc], i) =>
+          '<div class="step"><span class="num">0' +
+          (i + 1) +
+          "</span><div><strong>" +
+          t +
+          "</strong><p>" +
+          safe(desc) +
+          "</p></div></div>",
+      )
+      .join("");
+    let ok = [
+      ["GPU 需求", n + " GPU"],
+      ["服务端口", c.vllm_deploy_cfg["--port"]],
+    ];
+    if (b["--dataset-name"] === "random" && check.max)
+      ok.push(["单请求上下文", check.total + " / " + check.max]);
+    $("checks").innerHTML =
+      (!check.invalid.length
+        ? ok
+            .map(
+              ([key, x]) =>
+                '<div class="checkline"><i>' +
+                icon("ok") +
+                "</i>" +
+                key +
+                '<span class="ml mono">' +
+                safe(x) +
+                "</span></div>",
+            )
+            .join("")
+        : "") +
+      [...check.invalid, ...check.tips]
+        .map(
+          (t) =>
+            '<div class="checkline bad"><i>' +
+            icon("warn") +
+            "</i>" +
+            safe(t) +
+            "</div>",
+        )
+        .join("");
+  }
   function draw(update = true) {
+    clearTimeout(planTimer);
+    planTimer = null;
     const c = cfg,
       g = c.container_cfg.devices || [],
       p = c.profiler_cfg,
@@ -423,49 +508,7 @@ async function main() {
       " = " +
       n +
       " GPU";
-    $("steps").innerHTML = stages()
-      .map(
-        ([t, desc], i) =>
-          '<div class="step"><span class="num">0' +
-          (i + 1) +
-          "</span><div><strong>" +
-          t +
-          "</strong><p>" +
-          safe(desc) +
-          "</p></div></div>",
-      )
-      .join("");
-    let ok = [
-      ["GPU 需求", n + " GPU"],
-      ["服务端口", c.vllm_deploy_cfg["--port"]],
-    ];
-    if (b["--dataset-name"] === "random" && check.max)
-      ok.push(["单请求上下文", check.total + " / " + check.max]);
-    $("checks").innerHTML =
-      (!check.invalid.length
-        ? ok
-            .map(
-              ([key, x]) =>
-                '<div class="checkline"><i>' +
-                icon("ok") +
-                "</i>" +
-                key +
-                '<span class="ml mono">' +
-                safe(x) +
-                "</span></div>",
-            )
-            .join("")
-        : "") +
-      [...check.invalid, ...check.tips]
-        .map(
-          (t) =>
-            '<div class="checkline bad"><i>' +
-            icon("warn") +
-            "</i>" +
-            safe(t) +
-            "</div>",
-        )
-        .join("");
+    renderPlan(check);
     renderDiscovery(check, update);
   }
 
@@ -618,6 +661,7 @@ async function main() {
     }
   };
   $("reset").onclick = () => {
+    discardDraft();
     chooseTab("machine");
     forget();
     commit(clone(initial), { poolReset: true, plan: {} });
@@ -626,21 +670,21 @@ async function main() {
     $(id).onchange = () => change(id, +$(id).value);
   for (const id of ["ep", "profile"])
     $(id).onclick = () => change(id, !val(id));
+  // A typing session is one undo step. The data must be current even if the
+  // next click opens JSON or submits the form before the summary timer fires.
   for (const id of ["name", "input", "output", "cc", "prompts"]) {
-    let editing = false;
-    $(id).onblur = () => (editing = false);
-    $(id).oninput = () => {
-      const old = historyStack.length;
-      change(
-        id,
-        ["name", "model"].includes(id)
-          ? $(id).value
-          : $(id).value === ""
-            ? ""
-            : +$(id).value,
-      );
-      if (editing && historyStack.length > old) historyStack.pop();
-      editing = true;
+    const field = $(id);
+    let lastEdit;
+    field.onblur = () => {
+      lastEdit = undefined;
+      flushPlan();
+    };
+    field.oninput = () => {
+      const value =
+        id === "name" || field.value === "" ? field.value : +field.value;
+      if (val(id) === value) return;
+      change(id, value, { inline: true, merge: lastEdit === cfg });
+      lastEdit = cfg;
     };
   }
   function propose() {
@@ -782,7 +826,7 @@ async function main() {
     hostError = "",
     scanError = "",
     skipped = 0,
-    stamp = "",
+    stamp = 0,
     gpuToken = 0,
     modelToken = 0,
     first = true;
@@ -943,7 +987,7 @@ async function main() {
       verify(deviceSnapshot);
       cards = mergeCards(deviceSnapshot);
       conn = target();
-      stamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      stamp = Date.now();
       const free = available(),
         c = clone(cfg),
         chosen = c.container_cfg.devices || [];
@@ -970,6 +1014,17 @@ async function main() {
     }
   }
 
+  function acceptModels(res) {
+    modelSnapshot = res;
+    verify(res);
+    const other = res.slice(1).map((r) => new Set(r.models.map((m) => m.name)));
+    models = res[0].models.map((m) => ({
+      ...m,
+      missing: other.some((s) => !s.has(m.name)),
+    }));
+    skipped = res.reduce((n, r) => n + (r.skipped || 0), 0);
+    listKey = identity();
+  }
   async function scan() {
     if (!ready()) return;
     forgetModels();
@@ -997,17 +1052,7 @@ async function main() {
       );
       if (token !== modelToken) return;
       const res = nodes().map((h) => byHost.get(h));
-      modelSnapshot = res;
-      verify(res);
-      const other = res
-        .slice(1)
-        .map((r) => new Set(r.models.map((m) => m.name)));
-      models = res[0].models.map((m) => ({
-        ...m,
-        missing: other.some((s) => !s.has(m.name)),
-      }));
-      skipped = res.reduce((n, r) => n + (r.skipped || 0), 0);
-      listKey = identity();
+      acceptModels(res);
     } catch (e) {
       if (token === modelToken) scanError = e.message;
     }
@@ -1247,6 +1292,9 @@ async function main() {
     if (focused != null)
       $("gpus").children[+focused]?.focus({ preventScroll: true });
   }
+  // Scans replace the models array. Reuse its option nodes until the scan,
+  // directory, filter or loading state changes.
+  let modelMenu;
   function renderDiscovery(check, update) {
     const ok = ready(),
       free = available(),
@@ -1284,9 +1332,13 @@ async function main() {
       icon(ok || probing ? "rotate" : "connect"),
     );
     $("connect").classList.toggle("primary", !ok);
-    $("connState").title = ok ? "设备状态为上次读取的快照，运行前请刷新" : "";
+    const detected = new Date(stamp);
+    const when = detected.toLocaleTimeString("zh-CN", { hour12: false });
+    $("connState").title = ok
+      ? "上次检测 " + detected.toLocaleString("zh-CN") + " · 启动前重新校验"
+      : "";
     $("connState").textContent = ok
-      ? "已检测 " + stamp
+      ? "已检测 " + when
       : probing
         ? "检测中"
         : "未连接";
@@ -1330,43 +1382,55 @@ async function main() {
     const selectable = models.filter((x) => !x.missing);
     $("filter").hidden = models.length < 8;
     const term = $("filter").value.trim().toLowerCase();
-    const shown = models.filter(
-      (x) => x.name.toLowerCase().includes(term) || x.name === m?.name,
-    );
-    $("model").disabled = !listed() || !selectable.length;
-    $("model").innerHTML =
-      '<option value="" disabled>' +
-      (!ok
-        ? "请先连接主机"
-        : scanning
-          ? "正在读取…"
-          : !listed()
-            ? "等待扫描"
-            : selectable.length
-              ? "选择权重目录"
-              : "未发现可用权重") +
-      "</option>" +
-      shown
-        .map(
-          (x) =>
-            '<option value="' +
-            safe(x.name) +
-            '" ' +
-            (x.missing ? "disabled" : "") +
-            ">" +
-            safe(x.name === "." ? root() : x.name) +
-            (x.missing ? " · Worker 缺失" : "") +
-            "</option>",
-        )
-        .join("");
-    $("model").value = m ? m.name : "";
+    const menuKey = str([
+      ok,
+      scanning,
+      listed(),
+      root(),
+      term,
+      term ? m?.name : null,
+    ]);
+    if (modelMenu?.models !== models || modelMenu.key !== menuKey) {
+      const shown = models.filter(
+        (x) => x.name.toLowerCase().includes(term) || x.name === m?.name,
+      );
+      $("model").disabled = !listed() || !selectable.length;
+      $("model").innerHTML =
+        '<option value="" disabled>' +
+        (!ok
+          ? "请先连接主机"
+          : scanning
+            ? "正在读取…"
+            : !listed()
+              ? "等待扫描"
+              : selectable.length
+                ? "选择权重目录"
+                : "未发现可用权重") +
+        "</option>" +
+        shown
+          .map(
+            (x) =>
+              '<option value="' +
+              safe(x.name) +
+              '" ' +
+              (x.missing ? "disabled" : "") +
+              ">" +
+              safe(x.name === "." ? root() : x.name) +
+              (x.missing ? " · Worker 缺失" : "") +
+              "</option>",
+          )
+          .join("");
+      modelMenu = { models, key: menuKey, shownCount: shown.length };
+    }
+    const selection = m?.name || "";
+    if ($("model").value !== selection) $("model").value = selection;
     $("model").title = m ? m.name : "";
     $("modelInfo").textContent =
       scanError ||
       (scanning
         ? "正在读取各节点目录…"
         : listed()
-          ? (term ? shown.length + " / " : "") +
+          ? (term ? modelMenu.shownCount + " / " : "") +
             models.length +
             " 个候选目录" +
             (multi ? " · " + selectable.length + " 个各节点共有" : "") +
@@ -1413,10 +1477,8 @@ async function main() {
           ? "已检查卡数和注意力头整除条件"
           : "仅按设备容量筛选，模型兼容性待核对";
     $("modelInfo").title = m ? m.name : "";
-    const blocked = !ok || !m || !selected.length || wrong;
-    $("prepare").disabled = blocked || !!check.invalid.length;
-    $("export").disabled =
-      !!check.invalid.length || !val("model") || (ok && !m) || probing;
+    devicesBlocked = !ok || !m || !selected.length || wrong;
+    updateActions(check, !!m);
     $("export").title = ok
       ? "导出当前 VAP 配置"
       : "尚未探测主机，将导出未验证的配置";
@@ -1896,9 +1958,7 @@ async function main() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1800);
   }
-  function loadPlan(v) {
-    chooseTab("machine");
-    view = "map";
+  function validatePlan(v) {
     const special = v?.format === "vap-cluster-plan/1",
       c = special ? v.config : v;
     validShape(c);
@@ -1945,6 +2005,12 @@ async function main() {
           throw Error("节点配置格式无效");
       }
     }
+    return { special, c };
+  }
+  function loadPlan(v) {
+    const { special, c } = validatePlan(v);
+    chooseTab("machine");
+    view = "map";
     chosenNode = "";
     forget();
     commit(c, {
@@ -2758,7 +2824,9 @@ async function main() {
       : failed.length
         ? failed.length + " 台失败"
         : ready()
-          ? done + " 台已连接"
+          ? done +
+            " 台 · " +
+            new Date(stamp).toLocaleTimeString("zh-CN", { hour12: false })
           : "等待连接";
     $("connState").className =
       "ml " + (failed.length ? "red" : ready() ? "mint" : "");
@@ -3207,7 +3275,100 @@ async function main() {
   $("stop").onclick = () => {
     if (window.confirm("停止当前正在运行的实验？")) control(true);
   };
+  // Keep the launcher's working state in this tab only. Do not persist the
+  // runner, pending actions, authentication or an in-progress speed test.
+  const draftKey = "vap.launch.v1";
+  const source = JSON.stringify([
+    live.head,
+    server.path,
+    server.mtime_ns,
+    live.roots,
+  ]);
+  function discardDraft() {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {}
+  }
+  function saveDraft() {
+    const draft = {
+      source,
+      plan: project(),
+      workspace,
+      view,
+      chosenNode,
+      scroll: $(workspace + "Panel").scrollTop,
+      filter: $("filter").value,
+      detected: ready()
+        ? {
+            conn,
+            stamp,
+            deviceSnapshot,
+            rates,
+            paths: pathsForModels(),
+            rows: listed() ? modelSnapshot : null,
+            scanning,
+            scanError,
+          }
+        : null,
+    };
+    // A very large shared model directory may exceed the tab's storage quota.
+    // Prefer retaining the user's parameters and GPU snapshot to losing both.
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {
+      discardDraft();
+      if (!draft.detected) return;
+      draft.detected.rows = null;
+      draft.detected.scanError = "目录过大，已保留选卡和参数，请重新扫描权重。";
+      try {
+        sessionStorage.setItem(draftKey, JSON.stringify(draft));
+      } catch {}
+    }
+  }
+  function resumeDraft() {
+    let draft;
+    try {
+      draft = JSON.parse(sessionStorage.getItem(draftKey));
+      if (!draft || draft.source !== source) return;
+      const { special, c } = validatePlan(draft.plan);
+      if (!special) return;
+      cfg = c;
+      pool = [...new Set([...pool, ...(cfg.container_cfg.devices || [])])];
+      perHost = Object.assign(Object.create(null), draft.plan.overrides);
+      if (tabNames.includes(draft.workspace)) workspace = draft.workspace;
+      if (workspace === "plan" && !narrowScreen.matches)
+        workspace = "parameter";
+      if (nodes().includes(draft.chosenNode) && draft.view === "detail") {
+        view = "detail";
+        chosenNode = draft.chosenNode;
+      }
+      const d = draft.detected;
+      if (d && d.conn === target() && Number.isFinite(d.stamp)) {
+        verify(d.deviceSnapshot);
+        cards = mergeCards(d.deviceSnapshot);
+        deviceSnapshot = d.deviceSnapshot;
+        conn = d.conn;
+        stamp = d.stamp;
+        first = false;
+        if (Array.isArray(d.rates)) rates = d.rates;
+        if (["shared", "speed"].includes(draft.view)) view = draft.view;
+        if (d.paths === pathsForModels()) {
+          if (d.rows) acceptModels(d.rows);
+          scanError = d.scanError || "";
+          $("filter").value = draft.filter || "";
+        }
+      }
+      return draft;
+    } catch {
+      discardDraft();
+      forget();
+    }
+  }
+  const draft = resumeDraft();
   draw();
+  if (draft?.scroll) $(workspace + "Panel").scrollTop = draft.scroll;
+  if (ready() && draft?.detected?.scanning) scan();
+  window.addEventListener("pagehide", saveDraft);
   poll(generation);
 }
 main().catch((e) => {
