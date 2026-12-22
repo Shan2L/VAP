@@ -1,12 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VAP · Windows 实验主控</title>
-<style>__STYLE__</style>
-<header><strong><svg viewBox="0 0 32 26" width="29"><path d="M0 1h7l9 16 9-16h7L18 25h-4z" fill="#6be1c8"/><path d="M12 1h8l-4 8z" fill="white"/></svg> VAP</strong><span class="os">Windows 主控</span>
-<nav><button data-page="plan">实验计划</button><button data-page="analysis">扩展分析</button><button data-page="history">运行记录</button></nav>
-<button id="node" class="quiet">Linux 工作区 ↗</button></header>
+<title>VAP · 批量实验</title>
+<style>__STYLE__
+__SHELL__</style>
+<body class="vapBatch">
+<header class="vapBar"><a class="logo" href="/studio" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a><button class="nav" id="node">实验启动</button><span class="nav current" aria-current="page">批量实验</span>
+<span class="ml os">Windows 主控</span></header>
 <main>
+<nav aria-label="批量实验"><button data-page="plan">批次配置</button><button data-page="analysis">实测对比</button><button data-page="history">批次记录</button></nav>
 <div class="bar"><div><h1 id="title">实验计划</h1><p id="sub"></p></div>
 <div class="actions"><select id="host" aria-label="Linux 主节点"><option value="cse8">cse-ai-8</option><option value="cse17">cse-ai-17</option><option value="wsl">本机 Ubuntu</option></select><button id="connect" class="primary">连接节点</button></div></div>
 <div id="notice" hidden role="status"></div>

@@ -14,9 +14,9 @@ const fact = (a, b) =>
   '<div class="fact"><span>' + esc(a) + "</span><b>" + esc(b) + "</b></div>";
 const dc = scalingDecision;
 const labels = {
-  plan: ["实验计划", "单机多卡 · 每档独立重复，启动前确认资源"],
-  analysis: ["扩展分析", "比较相同负载下的实测配置"],
-  history: ["运行记录", "查看节点上的计时记录与 Windows 保存的批次"],
+  plan: ["批次配置", "单机多卡 · 每档独立重复，启动前确认资源"],
+  analysis: ["实测对比", "比较相同负载下的实测配置"],
+  history: ["批次记录", "查看节点上的计时记录与 Windows 保存的批次"],
 };
 let info,
   raw,
@@ -124,18 +124,8 @@ for (const b of document.querySelectorAll("[data-page]"))
   b.onclick = () => show(b.dataset.page);
 $("node").onclick = () =>
   work(async () => {
-    const tab = window.open("about:blank", "_blank");
-    if (!tab) throw Error("请允许本机主控打开新标签页。");
-    tab.opener = null;
-    tab.document.title = "VAP · 正在连接";
-    tab.document.body.textContent = "正在连接 Linux 工作区…";
-    try {
-      const { url } = await request("node");
-      if (!tab.closed) tab.location.replace(url);
-    } catch (err) {
-      tab.close();
-      throw err;
-    }
+    note("正在打开实验启动页…");
+    location.replace((await request("node")).url);
   });
 function model() {
   return info?.models.find((m) => m.name === $("model").value);

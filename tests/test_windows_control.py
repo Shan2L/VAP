@@ -91,8 +91,28 @@ class WindowsControlTests(unittest.TestCase):
                 "/connect",
                 dict(studio=True, target="cse8", password="test-only-password"),
             )
-            self.assertEqual(data["url"], "/studio?target=cse8")
+            self.assertEqual(data["url"], "/studio/batches?target=cse8")
             headers["Cookie"] = r.getheader("Set-Cookie").split(";")[0]
+            self.assertEqual(
+                send("/studio/api", dict(target="cse8", action="session"))[1]["data"],
+                {"ready": True},
+            )
+
+            def read_page(path):
+                conn.request("GET", path, headers=headers)
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                return response.read().decode()
+
+            # A batch session must never hijack the normal experiment entry.
+            root = read_page("/")
+            self.assertEqual(root, read_page("/studio?target=cse17"))
+            self.assertIn("连接并打开", root)
+            self.assertNotIn('id="sequence"', root)
+            batch = read_page(data["url"])
+            self.assertIn('id="sequence"', batch)
+            self.assertIn("--vap-page:", batch)
+            self.assertNotIn("__SHELL__", batch)
             self.assertEqual(send("/studio/api", payload)[1]["data"], [])
             self.assertEqual(
                 send("/studio/api", dict(action="run", target="cse8"))[0].status, 400

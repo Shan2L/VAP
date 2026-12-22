@@ -1,6 +1,21 @@
 // Shared log drawer. Keep the main page mounted during log inspection.
 (() => {
   if (location.protocol === "file:") return;
+  // Only the Windows loopback profiles have a local batch coordinator.
+  const profile = { 18998: "cse8", 19007: "cse17", 18992: "wsl" }[
+    location.port
+  ];
+  const tools = document.querySelector(".vapBar .toolNav");
+  if (tools && profile && location.hostname === "127.0.0.1") {
+    const batches = document.createElement("a");
+    batches.className = "nav";
+    batches.textContent = "批量实验";
+    batches.title = "在新标签页安排重复计时、查看批次报告";
+    batches.href = "http://localhost:18990/studio/batches?target=" + profile;
+    batches.target = "_blank";
+    batches.rel = "noopener noreferrer";
+    tools.before(batches);
+  }
   const host = document.createElement("vap-console");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });

@@ -33,7 +33,6 @@ nav,
 .row,
 .bar,
 .actions,
-header strong,
 .legend {
   display: flex;
   gap: 10px;
@@ -49,11 +48,6 @@ header {
   z-index: 3;
   backdrop-filter: blur(18px);
 }
-header strong {
-  font: bold 19px system-ui;
-  letter-spacing: -0.6px;
-  gap: 5px;
-}
 .os {
   font-size: 12px;
   border-left: 1px solid #435066;
@@ -62,7 +56,7 @@ header strong {
 }
 nav {
   gap: 5px;
-  margin-left: 2vw;
+  margin-left: 0;
 }
 nav button {
   border: 0;
@@ -171,7 +165,6 @@ button.quiet {
   padding: 4px;
   min-height: 26px;
 }
-#node,
 .end {
   margin-left: auto;
 }
@@ -721,4 +714,37 @@ summary {
     display: block;
     margin-left: 0;
   }
+}
+
+body.vapBatch {
+  background: var(--vap-page);
+  background-attachment: fixed;
+  color: var(--vap-text);
+  font: 450 13px/1.5 var(--vap-sans);
+  --code: var(--vap-mono);
+  --mint: var(--vap-accent);
+  --dim: var(--vap-dim);
+  --line: var(--vap-border);
+}
+.vapBatch main {
+  width: var(--vap-width);
+  max-width: none;
+  padding: 0 0 32px;
+}
+.vapBatch section,
+.vapBatch #stats > div {
+  background: var(--vap-panel);
+  box-shadow: var(--vap-shadow);
+}
+.vapBatch nav {
+  border-bottom: 1px solid var(--vap-border);
+}
+.vapBatch nav button {
+  height: 38px;
+}
+.vapBatch .os {
+  border: 0;
+}
+.vapBatch .vapBar .nav.current {
+  cursor: default;
 }

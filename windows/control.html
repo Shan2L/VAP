@@ -13,10 +13,12 @@
 <div class="machine"><svg viewBox="0 0 64 52"><path d="M7 15L20 4h37v34L44 49H7z"/><path fill="#254364" d="M7 15L20 4h37L44 15z"/><path d="M44 15v34M7 26h37l13-11M7 37h37l13-11"/><path d="M13 21h6m-6 11h6m-6 11h6" stroke="#6be1c8" stroke-width="3"/></svg><span id="dest">cse-ai-8</span></div></div>
 <label>Linux 主机<select id="target"><option value="cse8" data-host="cse-ai-8">cse-ai-8　·　SSH</option><option value="cse17" data-host="cse-ai-17">cse-ai-17　·　SSH</option><option value="wsl">本机 Ubuntu　·　WSL 2</option></select></label>
 <label>本地口令<input type="password" id="password" required maxlength="256" autocomplete="current-password" placeholder="输入工作区口令"></label>
-<button id="connect" type="submit">连接并打开</button><button id="alternate" type="submit" style="margin-top:10px;background:transparent;color:#aad8e7;border-color:#39516a">进入 Windows 主控</button><div id="note" role="status">口令仅在 Windows 本机校验</div></form></main>
+<button id="connect" type="submit">连接并打开</button><div id="note" role="status">口令仅在 Windows 本机校验</div></form></main>
 <script nonce="__NONCE__">
 const $=id=>document.getElementById(id),target=$("target"),password=$("password"),note=$("note")
-const requested=(new URLSearchParams(location.search).get("target")??"cse8").trim().toLowerCase().replace(/\.$/,"")
+let last="cse8"
+try{last=localStorage.getItem("vap.lastProfile")||last}catch{}
+const requested=(new URLSearchParams(location.search).get("target")??last).trim().toLowerCase().replace(/\.$/,"")
 const match=Array.from(target.options).find(option=>{
  const name=option.dataset.host
  if(option.value===requested)return true
@@ -24,12 +26,11 @@ const match=Array.from(target.options).find(option=>{
  const alias=name.replaceAll("-","_")
  return [name,name+".amd.com",alias,alias+"_via_ws"].includes(requested)
 })
-const desk=location.pathname==="/studio"
-if(desk){
- document.querySelector("h1").textContent="Windows 实验主控"
- document.querySelector("h1+p").textContent="管理 Linux 节点、批量实验和实测报告。"
- $("connect").textContent="进入主控"
- $("alternate").textContent="仅打开 Linux 工作区"
+const batch=location.pathname==="/studio/batches"
+if(batch){
+ document.querySelector("h1").textContent="批量实验"
+ document.querySelector("h1+p").textContent="登录后安排重复计时、比较实测结果与查看批次记录。"
+ $("connect").textContent="打开批量实验"
 }
 target.value=match?.value??""
 target.onchange=()=>{
@@ -41,13 +42,20 @@ target.onchange=()=>{
  note.textContent=selected?"口令仅在 Windows 本机校验":"该主机尚未配置，请选择列表中的主机"
 }
 target.onchange()
+// A first navigation from 127.0.0.1 to localhost can omit the Strict session
+// cookie. Check it on our own origin without starting SSH or storing a secret.
+if(batch && match && !new URLSearchParams(location.search).has("resume")){
+ fetch("/studio/api",{method:"POST",headers:{"Content-Type":"application/json","X-Vap-Control":"__NONCE__"},body:JSON.stringify({action:"session",target:match.value})})
+ .then(res=>{if(res.ok && !password.value && !password.disabled && target.value===match.value)location.replace("/studio/batches?target="+match.value+"&resume=1")})
+ .catch(()=>{})
+}
 if(match) password.focus()
 else target.focus()
 $("login").onsubmit=async e=>{
  e.preventDefault()
  const button=$("connect")
  if(button.disabled)return
- const body=JSON.stringify({target:target.value,password:password.value,studio:e.submitter===$("alternate")?!desk:desk})
+ const body=JSON.stringify({target:target.value,password:password.value,studio:batch})
  password.value=""
  target.disabled=password.disabled=button.disabled=true
  button.textContent="正在连接…"
@@ -58,11 +66,12 @@ $("login").onsubmit=async e=>{
  const res=await fetch("/connect",{method:"POST",headers:{"Content-Type":"application/json","X-Vap-Control":"__NONCE__"},body})
  if(!res.ok)throw Error(({401:"口令不正确，请重新输入",409:"已有连接正在进行",429:"尝试次数过多，请稍后再试",403:"页面已过期，请刷新后重试"})[res.status]||"连接失败，请检查主机和本地连接设置")
  const {url}=await res.json()
+ try{localStorage.setItem("vap.lastProfile",target.value)}catch{}
  location.replace(url)
  }catch(err){
  document.body.classList.remove("busy")
  target.disabled=password.disabled=button.disabled=false
- button.textContent=desk?"进入主控":"连接并打开"
+ button.textContent=batch?"打开批量实验":"连接并打开"
  note.textContent=err.message
  note.className="error"
  password.focus()

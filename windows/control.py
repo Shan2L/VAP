@@ -144,7 +144,9 @@ class Control(BaseHTTPRequestHandler):
             target = data["target"]
             if target not in PROFILES:
                 raise ValueError()
-            if action == "history":
+            if action == "session":
+                result = {"ready": True}
+            elif action == "history":
                 result = DESK.history()
             elif action == "archive":
                 result = DESK.report(data["id"])
@@ -191,15 +193,20 @@ class Control(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if self.headers.get("Host") != HOST or path not in ("/", "/studio"):
+        if self.headers.get("Host") != HOST or path not in (
+            "/",
+            "/studio",
+            "/studio/batches",
+        ):
             return self.send(404, {})
-        if path == "/studio" and self.authorized():
+        if path == "/studio/batches" and self.authorized():
             source = ROOT / "decisions.js"
             if not source.is_file():
                 source = ROOT.parent / "public/decisions.js"
             html = (ROOT / "studio.html").read_text(encoding="utf8")
             for key, f in (
                 ("STYLE", ROOT / "studio.css"),
+                ("SHELL", source.parent / "shell.css"),
                 ("DECISIONS", source),
                 ("SCRIPT", ROOT / "studio.js"),
             ):
@@ -251,7 +258,7 @@ class Control(BaseHTTPRequestHandler):
             if DESK is None:
                 DESK = studio.Coordinator(verifier_path().parent / "batches")
             url = (
-                "/studio?target=" + target
+                "/studio/batches?target=" + target
                 if data.get("studio") is True
                 else launch(target)
             )
