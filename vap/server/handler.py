@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from vap.agent.analysis import resolve_latest_trace
 from vap.agent.tools import get_agent_runtime, get_agent_status_payload
 from vap.config import VAPConfig
-from vap.server import settings
+from vap.server import library, pairing, settings
 from vap.server.analysis import (
     ATTRIBUTION_FILE_TYPES,
     analyze_run,
@@ -40,6 +40,8 @@ from vap.server.checks import (
     check_config_resources,
     check_config_worker_docker_resources,
 )
+from vap.server.events import query_events
+from vap.server.investigation import investigate_kernel
 from vap.server.state import get_run_state_snapshot, start_vap_run, stop_vap_run
 from vap.validation import validate_config_payload
 
@@ -109,6 +111,13 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         if parsed.path == "/favicon.svg":
             self.serve_static("favicon.svg")
             return
+        if (
+            parsed.path in ("/", "/public/workspace.html")
+            and pairing.local(self)
+            and not self.is_authenticated(parsed)
+        ):
+            pairing.page(self)
+            return
         if not self.require_authorized(parsed):
             return
         if parsed.path == "/":
@@ -141,8 +150,18 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/attribution/file":
             self.handle_attribution_file(parsed.query)
             return
+        if parsed.path == "/api/library":
+            self.send_json(
+                {
+                    "reports": library.reports(),
+                    "runs": list_profile_runs({"limit": 50}, workspace=True)["runs"],
+                    "gpu": Path("/dev/kfd").exists() and Path("/dev/dri").is_dir(),
+                    "docker": Path("/var/run/docker.sock").exists(),
+                }
+            )
+            return
         if parsed.path == "/api/analysis/runs":
-            self.send_json(list_profile_runs({"limit": 50}))
+            self.send_json(list_profile_runs({"limit": 50}, workspace=True))
             return
         if parsed.path.startswith("/public/"):
             self.serve_static(parsed.path.removeprefix("/public/"))
@@ -171,7 +190,35 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path in ("/api/pair/begin", "/api/pair/finish", "/api/pair/approve"):
+            pairing.post(self, parsed)
+            return
+        if parsed.path == "/api/library/import":
+            if not self.require_authorized(parsed, require_same_origin=True):
+                return
+            if self.headers.get("Content-Type") != "application/octet-stream":
+                self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                return
+            try:
+                self.send_json(
+                    library.upload(
+                        self.rfile,
+                        int(self.headers.get("Content-Length", 0)),
+                        parsed.query,
+                    )
+                )
+            except (
+                ValueError,
+                OSError,
+                TypeError,
+                RuntimeError,
+                KeyError,
+                IndexError,
+            ) as exc:
+                self.send_json({"message": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
         routes = {
+            "/api/library/scaling": self.handle_scaling,
             "/api/validate": self.handle_validate,
             "/api/temp-config": self.handle_save_temp_config,
             "/api/check-ports": self.handle_check_ports,
@@ -191,6 +238,8 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             "/api/agent/cancel-action": self.handle_agent_cancel_action,
             "/api/analysis/layers": self.handle_analysis_layers,
             "/api/analysis/compare": self.handle_analysis_compare,
+            "/api/analysis/investigate": self.handle_investigation,
+            "/api/analysis/events": self.handle_analysis_events,
             "/api/analysis/report/stream": self.handle_analysis_report_stream,
         }
         handler = routes.get(parsed.path)
@@ -488,14 +537,46 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             send({"type": "error", "message": str(exc)})
 
+    def handle_scaling(self) -> None:
+        args = self.read_json_body()
+        result = (
+            library.read_report(args["report"])
+            if "report" in args
+            else library.from_measurements(args)
+        )
+        self.send_json(result)
+
     def handle_analysis_layers(self) -> None:
-        payload, report = analyze_run(self.read_json_body())
+        args = self.read_json_body()
+        if args.get("workspace") is True and args.get("run_dir"):
+            from vap.server.analysis import resolve_run_dir
+
+            run = resolve_run_dir(args["run_dir"])
+            info = library.import_info(run)
+            if info and (
+                not info["annotated"] or not (args.get("num_layers") or info["layers"])
+            ):
+                self.send_json(library.source_workspace(run, info))
+                return
+        payload, report = analyze_run(args)
         self.send_json(
             {**payload, "report_markdown": report.read_text(encoding="utf-8")}
         )
 
+    def handle_investigation(self) -> None:
+        args = self.read_json_body()
+        if not isinstance(args, dict) or not args.get("version"):
+            raise ValueError("Refresh the comparison to obtain a trace version")
+        self.send_json(investigate_kernel(args))
+
+    def handle_analysis_events(self) -> None:
+        self.send_json(query_events(self.read_json_body()))
+
     def handle_analysis_compare(self) -> None:
-        payload, report = compare_two_runs(self.read_json_body())
+        args = self.read_json_body()
+        payload, report = compare_two_runs(
+            args, workspace=args.get("workspace") is True
+        )
         self.send_json(
             {**payload, "report_markdown": report.read_text(encoding="utf-8")}
         )

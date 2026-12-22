@@ -1,0 +1,449 @@
+/* Common VAP navigation and surface tokens. Loaded after the page styles. */
+:root {
+  --vap-sans: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --vap-mono: "Cascadia Mono", Consolas, monospace;
+  --vap-page:
+    radial-gradient(ellipse at 30% -35%, #1d3958, transparent 54%),
+    linear-gradient(130deg, #0a111b, #070c14);
+  --vap-panel: linear-gradient(138deg, #131f30, #0c1420 82%);
+  --vap-border: #293e54;
+  --vap-dim: #a6b9d1;
+  --vap-text: #ecf2ff;
+  --vap-accent: #6be1c8;
+  --vap-field: #0b1421;
+  --vap-control: #1d283b;
+  --vap-edge: #36445f;
+  --vap-focus: #9ac9ff;
+  --vap-shadow: inset 0 1px #9fd9ff0d, 0 10px 35px #02071340;
+  --vap-width: min(95vw, 1390px);
+  --vap-height: 54px;
+}
+body.vapAnalysis,
+body.vapFabric,
+html[data-theme="dark"] body.vapControl {
+  background: var(--vap-page);
+  background-attachment: fixed;
+  color: var(--vap-text);
+  font: 450 13px/1.5 var(--vap-sans);
+  -webkit-font-smoothing: antialiased;
+  --mono: var(--vap-mono);
+}
+.vapAnalysis main,
+.vapControl main,
+.vapFabric main {
+  width: var(--vap-width);
+}
+header.vapBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  height: var(--vap-height);
+  min-height: var(--vap-height);
+  padding: 0 max(2.5vw, (100vw - 1390px)/2);
+  gap: 20px;
+  border-bottom: 1px solid var(--vap-border);
+  background: #0a101bf5;
+  color: var(--vap-text);
+  font: 500 13px/1.45 var(--vap-sans);
+  box-shadow: none;
+  overflow: visible;
+}
+.vapBar .logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 21px 0 0;
+  border-right: 1px solid #304155;
+  font: 730 19px/1.2 var(--vap-sans);
+  letter-spacing: -0.7px;
+  color: var(--vap-text);
+  text-decoration: none;
+}
+.vapBar .logo svg {
+  display: block;
+  width: 24px;
+  height: 22px;
+  filter: none;
+}
+.vapBar .logo svg path:first-child {
+  fill: var(--vap-accent);
+}
+header.vapBar .nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 4px;
+  gap: 0;
+  font: 500 13px/1.4 var(--vap-sans);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--vap-dim);
+  text-decoration: none;
+  white-space: nowrap;
+  position: relative;
+  cursor: pointer;
+  transition: color 0.16s;
+}
+header.vapBar .nav::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--vap-accent);
+  transform: scaleX(0);
+  transition: transform 0.17s ease;
+}
+header.vapBar .nav.current,
+header.vapBar .nav:hover {
+  color: #d8ffff;
+  text-shadow: 0 0 16px #64e6ed66;
+  background: none;
+  box-shadow: none;
+}
+header.vapBar .nav.current::after,
+header.vapBar .nav:hover::after {
+  transform: scaleX(1);
+}
+.vapBar .ml {
+  margin-left: auto;
+}
+.vapBar .nav:focus-visible,
+.vapBar .logo:focus-visible,
+.vapFabric :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--vap-focus);
+  outline-offset: -2px;
+}
+.vapAnalysis :is(.board, aside, #kpis, #sweep > section),
+.vapFabric #layout :is(section, #plan, #helper),
+html[data-theme="dark"] .vapControl :is(section, .workspace-tabs) {
+  background: var(--vap-panel);
+  border-color: var(--vap-border);
+  box-shadow: var(--vap-shadow);
+  border-radius: 11px;
+}
+.vapAnalysis #selectRuns #analyze,
+.vapAnalysis .upload,
+.vapFabric button.primary,
+html[data-theme="dark"] .vapControl button.primary {
+  background: var(--vap-accent);
+  border: 1px solid #81efd7;
+  color: #062c2a;
+  box-shadow: inset 0 1px #ffffff29;
+  font-weight: 650;
+  border-radius: 7px;
+}
+.vapAnalysis #selectRuns #analyze:hover:not(:disabled),
+.vapAnalysis .upload:hover,
+.vapFabric button.primary:hover:not(:disabled),
+html[data-theme="dark"] .vapControl button.primary:hover:not(:disabled) {
+  background: #8deed8;
+  border-color: #99ffed;
+  color: #062c2a;
+}
+.vapAnalysis #selectRuns #analyze:disabled,
+.vapFabric button.primary:disabled,
+html[data-theme="dark"] .vapControl button.primary:disabled {
+  background: var(--vap-control);
+  border-color: var(--vap-edge);
+  color: var(--vap-dim);
+  opacity: 0.64;
+}
+.vapControl #launchShell {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--header-bg);
+  backdrop-filter: blur(15px);
+}
+.vapControl .vapBar {
+  position: static;
+}
+.vapControl .actions {
+  width: var(--vap-width);
+  margin: auto;
+  min-height: 60px;
+  padding: 10px 0;
+  justify-content: flex-start;
+  gap: 7px;
+}
+.vapControl .actions button {
+  margin: 0;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+.vapControl .actions #btn-tensorboard {
+  margin-left: auto;
+}
+.vapControl .actions #btn-run {
+  margin-left: 6px;
+}
+.vapControl main {
+  margin: 0 auto 12px;
+}
+.vapControl .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.vapControl .grid > * {
+  min-width: 0;
+}
+.vapControl .form {
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 12px;
+}
+.vapControl .workspace-tabs,
+.vapControl .log-panel,
+.vapControl .splitter {
+  top: var(--header-h);
+}
+.vapControl .workspace-view {
+  gap: 10px;
+}
+.vapControl .log-title,
+.vapControl section > h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.vapControl .config-panel.active > h2 {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 var(--accent);
+}
+:root[data-theme="dark"] .vapControl {
+  --bg: #070c14;
+  --surface: #111c2c;
+  --surface-2: #152337;
+  --surface-3: #21334d;
+  --border: var(--vap-border);
+  --border-strong: var(--vap-edge);
+  --border-hover: #5a75a6;
+  --text: var(--vap-text);
+  --text-2: #b9cbe2;
+  --text-3: var(--vap-dim);
+  --accent: var(--vap-accent);
+  --accent-fill: #24625f;
+  --accent-fill-hover: #347873;
+  --accent-soft: #18353e;
+  --accent-border: #356c70;
+  --ring: #6be1c829;
+  --input-bg: var(--vap-field);
+  --log-bg: #09121f;
+  --log-text: #c6d9ef;
+  --pre-bg: var(--vap-field);
+  --code-bg: #172639;
+  --header-bg: #0a101bf2;
+  --font-sans: var(--vap-sans);
+  --radius: 7px;
+}
+html[data-theme="dark"]
+  .vapControl
+  .actions
+  button:not(.primary, .danger, .tensorboard-ready),
+.vapFabric .actions button:not(.primary, .bare),
+.vapFabric #workspaceTabs {
+  background: var(--vap-control);
+  border-color: var(--vap-edge);
+  box-shadow: none;
+}
+html[data-theme="dark"]
+  .vapControl
+  .actions
+  button:not(.primary, .danger, .tensorboard-ready):hover:not(:disabled),
+.vapFabric .actions button:not(.primary, .bare):hover:not(:disabled) {
+  background: #2a3955;
+  border-color: #5a75a6;
+}
+.vapFabric {
+  --stroke: var(--vap-border);
+  --dim: var(--vap-dim);
+  --ink: var(--vap-text);
+  --mint: var(--vap-accent);
+  --blue: var(--vap-focus);
+  --code: var(--vap-mono);
+  --in: var(--vap-field);
+}
+.vapFabric
+  :is(h1, h2, h3, button, label, small, #runTitle, #preview, #netTitle) {
+  font-family: var(--vap-sans);
+}
+.vapFabric main > .bar h1 {
+  font: 600 18px/1.45 var(--vap-sans);
+  letter-spacing: 0;
+}
+.vapFabric :is(.actions, .target) button {
+  font-size: 12px;
+  border-radius: 7px;
+  min-height: 32px;
+}
+.vapFabric .target input,
+.vapFabric #chatbox,
+.vapFabric #workspaceTabs,
+.vapFabric
+  :is(#layout, dialog)
+  :is(input:not([type="checkbox"], [type="range"], [type="radio"]), select) {
+  background: var(--vap-field);
+  border-color: var(--vap-edge);
+  border-radius: 7px;
+}
+.vapFabric #workspaceTabs {
+  background: #0c1523;
+}
+.vapFabric #workspaceTabs button[aria-selected="true"],
+html[data-theme="dark"] .vapControl .workspace-tab.active,
+html[data-theme="dark"] .vapControl .workspace-tab.active:hover {
+  background: #17363f;
+  box-shadow: inset 0 1px #90fff015;
+  border-color: #35666e;
+  color: #b5fff2;
+}
+.vapFabric #workspaceTabs button[aria-selected="true"] i,
+.vapFabric #layout h2 i,
+.vapFabric #layout .braces {
+  color: var(--vap-accent);
+}
+.vapFabric #chatbox:focus-within {
+  border-color: var(--vap-accent);
+}
+.vapFabric #layout #propose {
+  border-radius: 50%;
+}
+.vapFabric #layout #netViewport {
+  border-color: var(--vap-edge);
+}
+.vapFabric #layout #helper {
+  background:
+    radial-gradient(ellipse at top left, #19535a45, transparent 75%),
+    var(--vap-panel);
+}
+@media (max-height: 920px) {
+  :root {
+    --vap-height: 50px;
+  }
+}
+@media (max-height: 800px) {
+  :root {
+    --vap-height: 46px;
+  }
+}
+@media (max-width: 1050px) {
+  header.vapBar {
+    gap: 14px;
+  }
+  .vapControl .actions {
+    gap: 5px;
+  }
+  .vapControl .actions button {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --vap-width: 96vw;
+    --vap-height: 46px;
+  }
+  header.vapBar {
+    gap: 9px;
+    padding: 0 2vw;
+  }
+  header.vapBar .logo {
+    gap: 4px;
+    padding-right: 9px;
+    font-size: 16px;
+  }
+  header.vapBar .nav {
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  .vapBar .logo svg {
+    width: 19px;
+  }
+  .vapControl .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vapControl .actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    min-height: 0;
+    padding: 7px 0;
+  }
+  .vapControl .actions #btn-tensorboard,
+  .vapControl .actions #btn-run {
+    margin-left: 0;
+  }
+  .vapControl .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 550px) {
+  header.vapBar {
+    gap: 7px;
+  }
+  header.vapBar .logo {
+    font-size: 14px;
+    padding-right: 6px;
+  }
+  header.vapBar .logo svg,
+  .vapFabric .vapBar .status {
+    display: none;
+  }
+  header.vapBar .nav {
+    font-size: 11px;
+    padding: 0;
+  }
+  .vapBar #guide {
+    font-size: 0;
+    padding-inline: 6px;
+  }
+  .vapBar #guide::after {
+    content: "?";
+    font-size: 13px;
+  }
+  .vapBar #files {
+    font-size: 10px;
+  }
+}
+@media (max-width: 369px) {
+  header.vapBar {
+    gap: 5px;
+  }
+  header.vapBar .nav {
+    font-size: 10px;
+  }
+  .vapBar #files summary {
+    font-size: 0;
+  }
+  .vapBar #files summary::after {
+    content: "下载";
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  header.vapBar .nav::after {
+    transition: none;
+  }
+}
+
+.vapFabric #layout #propose {
+  background: var(--vap-accent);
+  color: #062c2a;
+  border-color: #81efd7;
+}
+.vapFabric #layout #sample {
+  color: var(--vap-focus);
+}
+.vapControl .workspace-tabs {
+  padding: 5px;
+}
+.vapControl .workspace-tab {
+  min-width: 0;
+}
+.kgEntry:has(.kgName:not(:disabled)) {
+  cursor: pointer;
+}

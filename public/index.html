@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VAP Control</title>
+  <title>VAP · 实验启动</title>
   <link rel="icon" type="image/svg+xml" href="/public/favicon.svg" />
   <script>
     (() => {
       try {
         const savedTheme = localStorage.getItem("vap-theme");
-        document.documentElement.dataset.theme = savedTheme === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = savedTheme === "light" ? "light" : "dark";
       } catch {
-        document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.theme = "dark";
       }
     })();
   </script>
@@ -2863,38 +2863,47 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="/public/shell.css" />
 </head>
-<body>
-  <header>
-    <h1>VAP</h1>
-    <div class="actions">
-      <button class="theme-toggle" id="btn-theme" type="button" aria-label="Toggle theme" aria-pressed="false" title="Switch theme">
+<body class="vapControl">
+  <div id="launchShell">
+    <header class="vapBar">
+      <a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a>
+      <a class="nav current" href="/" aria-current="page">实验启动</a>
+      <a class="nav" href="/public/workspace.html?view=scaling">扩展诊断</a>
+      <a class="nav" href="/public/workspace.html">性能分析</a>
+      <a class="nav" href="/public/workspace.html?view=runs">实验记录</a>
+      <button class="theme-toggle ml" id="btn-theme" type="button" aria-label="Toggle theme" aria-pressed="false" title="Switch theme">
         <span class="theme-icon sun-icon" aria-hidden="true">☀</span>
         <span class="theme-icon moon-icon" aria-hidden="true">☾</span>
         <span class="theme-knob" aria-hidden="true"></span>
       </button>
-      <button id="btn-reload" type="button"><span class="button-icon" aria-hidden="true">↻</span>Reload</button>
-      <button id="btn-validate" type="button"><span class="button-icon" aria-hidden="true">✓</span>Validate Config</button>
-      <button id="btn-save" type="button"><span class="button-icon" aria-hidden="true">⇩</span>Download Config</button>
-      <button class="primary" id="btn-run" type="button"><span class="button-icon" aria-hidden="true">▶</span>Run</button>
-      <button class="danger" id="btn-stop" type="button" disabled><span class="button-icon" aria-hidden="true">■</span>Stop</button>
+    </header>
+    <div class="actions" role="toolbar" aria-label="实验操作">
+      <button id="btn-reload" type="button"><span class="button-icon" aria-hidden="true">↻</span>重新加载</button>
+      <button id="btn-validate" type="button"><span class="button-icon" aria-hidden="true">✓</span>校验配置</button>
+      <button id="btn-save" type="button"><span class="button-icon" aria-hidden="true">⇩</span>导出配置</button>
+      <button class="primary" id="btn-run" type="button"><span class="button-icon" aria-hidden="true">▶</span>启动实验</button>
+      <button class="danger" id="btn-stop" type="button" disabled><span class="button-icon" aria-hidden="true">■</span>停止</button>
+      <a href="/public/workspace.html?view=runs" id="reviewRun">实验记录 ↗</a>
       <button id="btn-tensorboard" type="button" disabled><span class="button-icon" aria-hidden="true">▣</span>TensorBoard</button>
       <button id="btn-perfetto" type="button" disabled><span class="button-icon" aria-hidden="true">◫</span>Perfetto</button>
-      <button id="btn-profile-download" type="button" disabled><span class="button-icon" aria-hidden="true">⇩</span>Download Profile Archive</button>
+      <button id="btn-profile-download" title="Download Profile Archive" type="button" disabled><span class="button-icon" aria-hidden="true">⇩</span>下载 Trace</button>
     </div>
-  </header>
+  </div>
 
   <main>
     <div class="form">
       <div class="workspace-tabs" role="tablist" aria-label="Workspace">
-        <button class="workspace-tab active" id="tab-config" type="button" role="tab" aria-selected="true" aria-controls="config-workspace" data-workspace-tab="config"><span class="button-icon" aria-hidden="true">▦</span>Config</button>
+        <button class="workspace-tab active" id="tab-config" type="button" role="tab" aria-selected="true" aria-controls="config-workspace" data-workspace-tab="config"><span class="button-icon" aria-hidden="true">▦</span>配置</button>
         <button class="workspace-tab" id="tab-agent" type="button" role="tab" aria-selected="false" aria-controls="agent-workspace" data-workspace-tab="agent"><span class="button-icon" aria-hidden="true">✦</span>Agent</button>
-        <button class="workspace-tab" id="tab-analysis" type="button" role="tab" aria-selected="false" aria-controls="analysis-workspace" data-workspace-tab="analysis"><span class="button-icon" aria-hidden="true">⇄</span>Analysis</button>
+        <button class="workspace-tab" id="tab-analysis" type="button" role="tab" aria-selected="false" aria-controls="analysis-workspace" data-workspace-tab="analysis"><span class="button-icon" aria-hidden="true">⇄</span>报告</button>
       </div>
 
       <div class="workspace-view active" id="config-workspace" role="tabpanel" aria-labelledby="tab-config">
+        <div id="localHardware" hidden></div>
         <section class="config-panel active">
-          <h2>Basic Config</h2>
+          <h2>基础配置</h2>
           <div class="section-body">
             <div class="grid">
               <label>Model Name<input id="model_name" placeholder="Qwen3-0.6B" /></label>
@@ -2908,7 +2917,7 @@
         </section>
 
         <section class="config-panel distributed-disabled" id="distributed-panel">
-        <h2>Distributed Config</h2>
+        <h2>分布式配置</h2>
         <div class="section-body">
           <p class="hint">VAP creates one local Ray head and one managed Docker container for each worker.</p>
           <div class="grid">
@@ -2927,7 +2936,7 @@
         </section>
 
         <section class="config-panel distributed-disabled" id="clock-probe-panel">
-        <h2>Clock Probe Config</h2>
+        <h2>时钟校准</h2>
         <div class="section-body">
           <p class="hint">Clock probing is available only for distributed runs. Hardware mode uses the first configured Ray worker as PTP grandmaster and makes the Ray head and remaining workers slaves. Clock Probe is bound to the exact NIC/PHC selected for each ptp4l sidecar. If the image has no ptp4l binary, supported Debian/Ubuntu amd64 or arm64 images install linuxptp with apt. Do not run phc2sys.</p>
           <div class="grid">
@@ -2955,7 +2964,7 @@
         </section>
 
         <section class="config-panel">
-        <h2>Container Config</h2>
+        <h2>容器配置</h2>
         <div class="section-body">
           <p class="hint">GPU Devices</p>
           <div class="list-editor" id="devices-list"></div>
@@ -2972,7 +2981,7 @@
         </section>
 
         <section class="config-panel">
-        <h2>vLLM Deploy Config</h2>
+        <h2>vLLM 部署</h2>
         <div class="section-body">
           <p class="hint">Use <code>null</code> for flag-only arguments. <code>--host</code> and <code>--port</code> are synchronized with Benchmark config.</p>
           <div class="kv-list" id="deploy-kv"></div>
@@ -2981,7 +2990,7 @@
         </section>
 
         <section class="config-panel" id="profiler-panel">
-        <h2>Profiler Config</h2>
+        <h2>性能采集</h2>
         <div class="section-body">
           <p class="hint">Profiling is optional and independent of benchmark. Disable it to run <code>vllm bench serve</code> without Torch Profiler, traces, TensorBoard, or Perfetto.</p>
           <div class="grid">
@@ -2996,7 +3005,7 @@
         </section>
 
         <section class="config-panel">
-        <h2>Benchmark Config</h2>
+        <h2>基准测试</h2>
         <div class="section-body">
           <p class="hint"><code>--host</code> and <code>--port</code> are synchronized with vLLM deploy config to avoid runtime mismatches.</p>
           <div class="kv-list" id="bench-kv"></div>
@@ -3055,6 +3064,7 @@
               <h2 id="analysis-title">Compare runs</h2>
               <p class="analysis-hint">Explains why run B is faster or slower than run A, per generated token, per decoder layer, per pipeline stage and per collective.</p>
             </div>
+            <a class="small" href="/public/workspace.html" target="_blank" rel="noopener">Scaling &amp; Trace &#8599;</a>
             <button class="small" id="analysis-refresh" type="button"><span class="button-icon" aria-hidden="true">↻</span>Refresh runs</button>
           </div>
           <div class="analysis-pickers">
@@ -5769,8 +5779,8 @@
       const effectiveConfig = withDefaults(config || {});
       const container = effectiveConfig.container_cfg;
       currentConfig = effectiveConfig;
-      document.getElementById("model_name").value = effectiveConfig.model_cfg.model_name;
-      document.getElementById("model_path").value = effectiveConfig.model_cfg.model_path;
+      document.getElementById("model_name").value = effectiveConfig.model_cfg.model_name ?? "";
+      document.getElementById("model_path").value = effectiveConfig.model_cfg.model_path ?? "";
       document.getElementById("run_name").value = effectiveConfig.run_name ?? RUN_NAME_DEFAULT;
       document.getElementById("image_name").value = container.image_name || "";
       document.getElementById("image_tag").value = container.image_tag || "";
@@ -6440,6 +6450,14 @@
       const data = await readJsonResponse(response, "Failed to read run status");
       if (!response.ok) throw new Error(data.message || "Failed to read run status");
       currentRunDir = data.run_dir || currentRunDir;
+      const review=document.getElementById("reviewRun");
+      if (currentRunDir && !data.running && data.exit_code === 0) {
+        review.href="/public/workspace.html?run="+encodeURIComponent(currentRunDir.split("/").pop());
+        review.textContent="分析本次运行 ↗";
+      }else{
+        review.href="/public/workspace.html?view=runs";
+        review.textContent="导入 Trace ↗";
+      }
       applyStatusLogs(data);
       const vapLogContent = logOutput.textContent || "";
       const profileReady = vapLogContent.includes("Profile archive has been saved to:");
@@ -6823,11 +6841,32 @@
     });
     perfettoFallbackOpen.addEventListener("click", openManualPerfetto);
 
+    fetch("/api/library").then(r=>r.ok?r.json():null).then(d=>{
+      if(!d)return;
+      const hardware=document.getElementById("localHardware");
+      hardware.textContent=[!d.gpu?"未检测到本机 ROCm 设备":"",!d.docker?"未检测到默认 Docker 服务接口":""].filter(Boolean).join(" · ");
+      if(hardware.textContent){
+        hardware.hidden=false;
+        hardware.append("。可直接 ",Object.assign(document.createElement("a"),{href:"/public/workspace.html?view=runs",textContent:"分析历史运行"})," 或 ",Object.assign(document.createElement("a"),{href:"/public/workspace.html?view=scaling",textContent:"查看扩展报告"}),"。");
+      }
+    }).catch(()=>{});
     applyTheme(getCurrentTheme());
+    new ResizeObserver(([entry]) => {
+      document.body.style.setProperty("--header-h", Math.ceil(entry.contentRect.height) + "px");
+    }).observe(document.getElementById("launchShell"));
     initLayoutSplitter();
     restoreWorkspaceTab();
     loadAgentSession();
     restoreAgentPendingRequest();
+    if (location.hash === "#analysis-draft") {
+      const draft = sessionStorage.getItem("vap-evidence-draft");
+      if (draft) {
+        agentInput.value = [agentInput.value, draft].filter(Boolean).join("\n\n");
+        sessionStorage.removeItem("vap-evidence-draft");
+        history.replaceState(null, "", location.pathname + location.search);
+        switchWorkspace("agent");
+      }
+    }
     requestAnimationFrame(updateAgentScrollButton);
     loadConfig({ restoreDraft: true }).catch((error) => {
       showToast("Failed to load config: " + error.message, "error");

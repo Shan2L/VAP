@@ -145,6 +145,321 @@ To remove generated logs:
 vap clean
 ```
 
+## Scaling and trace workspace
+
+Open **Analysis** in the authenticated VAP UI, then choose **Scaling & Trace**.
+The existing viewer and report workflow remain available. The new workspace
+uses the same login and reads the latest 50 runs. Pick two runs with rank
+traces and click Analyze. Set the decoder layer count when model metadata is
+unavailable. Existing attribution caches before schema 14 are recomputed.
+
+- Compare phase times, ranks, layers and kernels. A timing verdict requires
+  comparable, unprofiled measurements. The TP reference also requires the same
+  measured active sequence count. A phase delta is not a serving speedup.
+- Under Collective, select A or B and press N to cycle through up to 32
+  matched operations in the representative step, ordered by duration spread.
+  The view shows member streams, correlation IDs and preceding same-stream
+  kernels. Click a member and follow it into the binned timeline. Group order
+  and the shortest-duration estimate are heuristics. They cannot establish a
+  causal edge or identify the responsible rank.
+- Open source events from a selected time interval or collective member.
+  Select another rank to browse its trace. The event list shows microseconds
+  relative to the start of the representative step, including earlier events
+  with negative times. Search by kernel name, page through a graph launch,
+  step along the same stream with the arrow keys and return with Esc.
+  Collective links cover every match in this representative step, including
+  those outside the top 32. A shared launch is not an execution dependency.
+- The server lazily indexes GPU events, runtime launches, CPU ops and annotations
+  using temporary SQLite storage for up to four rank files. Only selected fields
+  are indexed. An event ID is the zero-based event-object ordinal within one
+  version of a rank file. Refresh the comparison after any trace file changes.
+- Select evidence while the chat pane is open and enter a question to prepare
+  an Agent draft. The main Agent UI handles submission and approvals.
+- Under Scaling, import the version 1 scaling.json file produced below.
+  The file stays in the browser. Choose **服务目标与收益** to review per-repeat
+  attainment, the smallest passing layout and the highest compliant goodput
+  per GPU. Add `--include-latencies` when generating the report to edit the
+  limits locally. It adds numeric `latency_pairs_s_ms` to each available run,
+  in [TTFT seconds, TPOT milliseconds] order, without request text. Omit this
+  option when sharing aggregate-only reports. The import limit is 32 MiB.
+  Changes apply to the current workload until switching workloads or reloading.
+- **客户收益** requires two explicitly selected timed run IDs in the same
+  workload. Both configurations must pass every round under the same service
+  target. The cost calculation uses only the selected runs' elapsed time, GPU
+  count and qualifying requests. Configuration means, ideal scaling and
+  predictions are excluded. Use avoidable GPU-hour prices, actual billed node hours, or metered
+  whole-system energy. Empty cost inputs mean unknown. The default one million
+  requests is a normalization example. Confirm capacity, billing and the actual
+  deployment baseline before claiming savings. See [the rollout plan](SCALING_PLAN.md).
+
+### Trace scaling and per-call investigation
+
+In **性能分析** open **扩展偏差** from a single run or a comparison. For a
+single target, select a smaller calibration run (TP1 is valid). This reads
+existing traces via the comparison endpoint. The phase chart uses the existing
+pure-TP compute scaling model. The lower panel operates on one representative
+step, with conditional linear references only for matched GEMM or attention
+calls. Kernel shapes and sharding still need verification. No reference values
+enter the customer savings calculation.
+
+Use **设置固定项** to keep confirmed unsharded calls at the calibration duration.
+Inspect compute by kernel name or communication by collective and occurrence.
+The aggregate only compares covered calls. The optional Ring estimate needs the
+full message size, effective link bandwidth and per-step latency. See
+[Trace migration and reference rules](SCALING_PLAN.md) for the validation plan.
+
+Choose a rank and open **Kernel 性能归因** for file-wide same-name distributions,
+overlap, launch geometry and neighbors. **跨 Rank 对比** also opens this view
+from a target source event or a critical-path call. The representative scope of
+the investigation endpoint derives group members from the versioned trace.
+Inferred peers, modeled wait and hypothetical path reductions are diagnostic
+clues only.
+
+### Automated screening in Analysis findings
+
+Choose a phase and open **分析发现**. Switch between A and B or filter by rule.
+The screen scans all retained steps of that phase in the engine selected by
+the existing attribution pipeline. For data-parallel captures this covers the
+first engine, not a comparison of replicas. Signals do not require synchronized
+device clocks. They cannot establish a causal edge or an end-to-end speedup.
+
+| Signal | Default screening rule | Evidence |
+| --- | --- | --- |
+| Collective wait | Longest minus shortest duration at least 20 us and 25% of the longest duration | Both endpoints of the peak spread, with rank and event IDs |
+| Compute imbalance | The highest compute time within a complete TP group exceeds the other ranks' median by at least 20 us and 10% | Per-step compute occupancy including overlap and excluding copies, plus a longest kernel example |
+| Exposed communication | Matched communication outside compute at least 20 us and 10% of step duration, with at most 20% covered | Local interval unions prevent double counting. Check dependencies before expecting overlap. |
+| Preceding kernel | For a wait signal, all members have the same named immediate same-stream compute predecessor. The largest duration exceeds the others' median by at least 5 us and 25%. | Select the preceding kernel on each rank or toggle to its following collective. Check shapes and actual per-rank work. |
+
+Rules are heuristics in vap/analysis/diagnostics.py. A repeated signal needs
+at least three hits and half the phase's retained steps. Each signature counts
+at most once per step. Wait signatures group by operation, communicator,
+ordinal and element count when available. The longest member can change.
+Exposure groups by TP group and uses the largest local value. Compute and
+predecessor signatures include the peak rank. All members above their own peer median by the configured thresholds are highlighted in the peak step. Peak values are single observations,
+not additive losses. Results retain up to 128 signatures per rule and phase,
+with three per rule on the first page. The reported total includes truncated
+signatures. Markdown and agent summaries use a shortlist.
+
+Click a source button to inspect the actual peak step, including events
+outside the representative timeline. Esc returns to the filtered findings.
+Use the citation button to add evidence to a draft. Inferred groups, clock
+ambiguity, legitimate routing imbalance and different input shapes require
+review before attributing a regression.
+
+Choose **调查 Kernel** on a same-stream predecessor signal for a read-only
+investigation. The agent tool `investigate_kernel(run_dir, phase, rank, event_id)`
+uses the peak source from screening and a current attribution cache. The
+workspace also requires the trace version. It matches peers by recorded
+file event IDs, checks stream order, and reports a clipped union of overlapping
+GPU intervals on other streams. Each positive-duration occurrence with any
+overlap counts once. Medians cover positive-duration events of the same name
+and category across the full rank file, including other phases. Missing stream
+IDs or multiple devices in one file disable concurrency estimates. Missing
+launch fields stay unknown. Shared and graph launches cannot supply individual
+kernel geometry. Only numeric grid, block and shared-memory fields are kept.
+
+The optional A/B reference requires a unique screened candidate with matching
+operation, dimension, ordinal, member ranks and kernel name. It compares
+file medians, not synchronized individual steps. Equal names and rank IDs
+do not establish equal shapes, work, or physical devices. Check the original
+events and use **加入对话** to attach findings without submitting a question.
+
+### Triton autotuning consistency
+
+After a successful profiled workload, VAP scans fresh vLLM AOT worker caches
+before removing the containers. The probe uses CPU only and does not launch
+another inference run or collect GPU counters. It requires Python and
+`timeout` in the container. It reads the ROCm vLLM cache layout
+`$VLLM_CACHE_ROOT/torch_compile_cache/torch_aot_compile/<build>` and
+skips pre-existing model files, symlinks and unsupported formats. Each
+worker cache file is limited to 256 MiB and the scan to 20 seconds per
+container. Probe failures do not fail the workload.
+
+The optional `autotune.json` beside the profile directory contains only
+rank identities, kernel names, code object digests, numeric settings and
+provenance. The report is bound to the selected trace file version. Look under
+**分析发现 → 调优缓存** for the run-wide summary and **调查 Kernel → 调优缓存**
+for the selected peers. The same evidence is available through the analysis
+tools and the evidence draft. If the snapshot is absent or stale, the UI
+leaves the cache association unknown.
+
+To inspect a retained build separately, run the offline CLI. Omit
+`--kernel` for the full list of differences. The command reads literal
+archive records without unpickling objects or loading GPU code.
+
+```sh
+python -m vap.analysis.autotune --build "$VLLM_AOT_BUILD" --kernel triton_poi_fused_add_2.kd
+```
+
+The scan pairs embedded Triton metadata and AMD code objects within the
+same cache key. It joins Inductor `.best_config` records by
+`triton_cache_hash`. Missing tuning data leaves only the recorded compile
+metadata. Conflicts and multiple candidates are never resolved by guessing.
+Replica groups are reported separately. Automatic event association is
+disabled when the DP replica is uncertain. A name can span several shapes
+and code paths. Verify the actual dispatch, input shape and token count
+before attributing a slowdown to a cached configuration.
+
+### TP barrier impact in retained steps
+
+Open **分析发现 → TP 通信前驱** to rank up to 32 kernel and TP group
+pairs per phase. Select a sample to inspect each rank and jump to its
+following All-reduce. **调查 Kernel** compares one collective position
+with all eligible positions for that name. Its A/B view reports observed
+GPU step times separately from modeled local shifts.
+
+For every matched TP All-reduce, look for a same-name immediate compute
+predecessor on each rank. Require the previous collective ordinal to be
+another matched TP All-reduce on the same streams. Reject broken chains
+and concurrent GPU work overlapping the predecessor. Membership may be
+inferred. `seen` counts matched same-name candidates before these checks.
+`eligible` counts accepted positions, including those without a wait signal.
+
+For each rank, set a cut equal to the excess above the other ranks' median
+if it reaches both 5 µs and 25%, otherwise zero. Apply cuts simultaneously.
+For rank-local intervals x, compute `max(x) - max(x - cut)` twice.
+
+- Use the interval from the previous collective end to the current start,
+  assuming aligned previous finishes.
+- Use the negative current collective duration, assuming aligned current
+  finishes and fixed transfer time.
+
+Take the smaller shift per position before summing within a kernel and TP
+group. Divide by **all** retained steps, including steps contributing zero.
+Missing coverage is reported separately. With no eligible observations the
+estimate is unavailable. The percentage uses mean GPU step duration for
+the same ranks. The model assumes equal work and fixed gaps. It cannot
+establish the full critical path or end-to-end savings. Do not sum across
+kernels or TP groups.
+
+The API exposes `diagnostics.impact` for each phase and `impact.slot`
+and `impact.kernel` for applicable investigations. Only trace-matched,
+uniquely linked cache entries with the same recorded fields on all peers
+can form settings groups. Their observed means can guide a controlled
+configuration replay. They do not establish which binary ran or the
+causal cost of a tuning choice.
+
+### Review A/B changes and representative GPU paths
+
+In **关键路径 → 回退分解**, each bar is the raw change in one exclusive
+time category, B minus A, even when the scaling report uses an ideal baseline.
+Use the reported unit and check that both workloads are comparable. The
+residual covers rounding. Raw kernel and collective drill-downs can overlap.
+They provide context and must not be added to the exclusive bars.
+
+In **依赖与试算**, select a synchronization point, rank and event. Select
+one call, calls of the same name and category on one rank, or all such calls.
+The slider shortens the selected work in the displayed step. The white lines
+mark trial arrivals. Follow the propagation buttons to inspect another
+synchronization point and start a new simulation there. **源事件** opens
+the original GPU event and any correlation-linked runtime or CPU evidence.
+**查看路径** returns to the modeled segment for an included event.
+
+The graph compresses consecutive events and gaps on each stream into an edge.
+Each matched TP All-reduce, All-gather or Reduce-scatter joins its participants
+at the latest arrival plus the shortest member duration. Rank-local step
+origins coincide. Unmatched communication durations stay fixed. Other streams
+run independently. The sink is the last included GPU event, excluding any
+tail before the next step. Reverse propagation gives segment slack. Equal
+longest paths can have zero slack simultaneously. The browser recomputes
+the longest path for every trial, allowing the limiting rank to change.
+
+Coverage, endpoint disagreement and differences from the communication
+duration proxy help identify unreliable assumptions. No CPU launch dependency
+or unrecorded synchronization is inferred. A repeated name may span multiple
+shapes. Trial gains are conditional model results for one sampled step.
+They cannot predict throughput or identify a root cause by themselves.
+A cycle, overlapping events in one stream or exceeding model limits
+(50,000 events, 2,048 matched collectives, 4,096 unique local event names)
+disables the model while keeping the comparison usable.
+
+Run the Python suite with `python -m unittest discover -s tests` and the
+interactive model checks with `node tests/critical_model.cjs`.
+
+## Analyze a TP sweep offline
+
+Use `vap scaling analyze` to compare repeated single-node TP runs with fixed-length
+random requests. It reads existing files without launching vLLM or a GPU job.
+
+```sh
+vap scaling analyze --manifest sweep.json --out report \
+    --ttft-s 2 --tpot-ms 50 --attainment 0.95
+```
+
+Omit all three goal options for descriptive results. This example requires
+95% of requests in **every** repeat to meet both latency limits. The first
+token limit is in seconds and the per-output-token limit in milliseconds.
+
+### Input
+
+Paths in a JSON manifest are relative to its directory. Label the GPU model
+and link topology in `hardware`. Use the same repeat ID across TP sizes for a
+given sweep pass. Use unique run IDs. An optional trace row supplies an
+independent decode window without adding another timing measurement.
+
+```json
+{
+  "schema_version": 1,
+  "hardware": "W7900 PCIe",
+  "revision": "model-revision",
+  "runs": [
+    {"id": "a1", "dir": "runs/tp1-first",  "repeat": 1},
+    {"id": "b1", "dir": "runs/tp2-first",  "repeat": 1},
+    {"id": "b2", "dir": "runs/tp2-second", "repeat": 2},
+    {"id": "a2", "dir": "runs/tp1-second", "repeat": 2},
+    {"id": "d1", "dir": "runs/tp1-trace", "role": "trace"},
+    {"id": "d2", "dir": "runs/tp2-trace", "role": "trace"}
+  ]
+}
+```
+
+- Timed runs need `config.json`, detailed `vllm_bench.json` and the profiler-off
+  completion marker in `vap_log.txt`. If present, `run_status.json` must show
+  success. Optional `vllm_deploy.log` supplies KV and waiting samples. Use
+  `config` or `bench` on a row to override the respective paths.
+- Trace rows need a config and `vllm-profile/attribution/attribution.json`
+  from `vap attribute analyze`. Set `attribution` explicitly to use another
+  path or attach analysis to a timed run. Provide one representative steady
+  decode window per layout to get a phase comparison.
+- A row can override `hardware` or `revision`. The reader groups matching
+  model, revision, hardware label, workload, container and deployment settings
+  excluding TP degree and device selection. Verify physical placement and
+  image contents separately. Different concurrency limits form separate groups.
+- For legacy scans use `--manifest tp_vap_runs.tsv --hardware "W7900 PCIe"`.
+  The TSV has name, log_dir, rc, seconds and bench_json columns. Names end in
+  `_p1_tp2_c64` (repeat 1, TP2, concurrency 64) or `_d_tp2_c64` (decode trace).
+  The reader uses sibling `tp_vap_configs/<name>.json`, optionally archived
+  `tp_bench/<name>.json`, and `tp_attr/<name>/attribution.json` for trace rows.
+  For relocated logs, pass `--log-root DIR` containing one subdirectory per
+  name or log_dir. Legacy viewer exits 130 and orphan records require both
+  benchmark completion markers and viewer startup evidence.
+
+### Results
+
+Open `index.html` for the decision and expandable evidence. Use `summary.md`
+in an issue and `scaling.json` for automation. The command returns 1 if any
+input was rejected, 2 for invalid arguments or a malformed manifest. An
+unmet goal is a valid result. Inspect `groups[].status` and `blocked` before
+using a recommendation. Existing reports in the output directory are replaced.
+
+Each eligible TP size must have at least two complete, distinct repeats with
+the same repeat IDs across the group. TPOT uses (latency − TTFT) divided by
+the actual output length minus one. Missing latency pairs or a single output
+token prevent joint selection. Required TTFT is the lowest first-token limit
+that would pass all repeats at fixed TPOT and attainment. The frontier uses
+mean throughput per GPU and worst-repeat TTFT P95. The minimum GPU count
+covers tested layouts only and assumes no minimum throughput requirement.
+
+The report compares throughput to proportional scaling from the smallest
+eligible TP and between adjacent eligible layouts. KV pressure counts waiting
+requests coinciding with at least 90% KV usage at sampled times. Log windows
+are estimated from benchmark end time and duration. Check the server clock
+and use a fixed-capacity experiment to test a capacity hypothesis. For equal
+mean active sequence counts, the decode reference scales compute while
+keeping baseline overhead fixed. Verify context lengths and execution paths
+before interpreting deviations. These samples cannot establish causal savings
+or maximum sustainable arrival rate.
+
 ## Configuration Notes
 
 The web UI does not overwrite the original config when starting a run. It sends the current form data to the backend, which creates a temporary config file under `~/.vap/tmp/configs/` for that run.

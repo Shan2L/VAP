@@ -9,6 +9,7 @@ from typing import List
 from vap.clock_probe.execution.host import list_node_phc_devices
 from vap.config import VAPConfig
 from vap.pipelines.pipeline import Pipeline
+from vap.pipelines.services import tuning
 from vap.pipelines.services.benchmark import BenchmarkLifecycle
 from vap.pipelines.services.clock_probe import (
     CLOCK_PROBE_SOURCE_DIR,
@@ -243,6 +244,11 @@ class TorchProfilingPipeline(Pipeline):
                 self.ray_cluster.start()
 
             # 3. Deploy vLLM and wait for its HTTP API.
+            markers = (
+                tuning.mark([self.master_runner, *self.worker_runners])
+                if profiler_enabled(self.config)
+                else []
+            )
             self._deploy_model()
             self._wait_for_vllm_ready()
 
@@ -314,6 +320,7 @@ class TorchProfilingPipeline(Pipeline):
                 self.trace_postprocessor.wait_for_trace_files()
                 if distributed:
                     self.trace_postprocessor.collect_worker_traces()
+                self._tuning_rows = tuning.collect(markers)
         except Exception as exc:
             logger.error("Error: %s", exc)
             raise
@@ -339,6 +346,7 @@ class TorchProfilingPipeline(Pipeline):
         else:
             trace_path = self.trace_postprocessor.prepare_single_node_trace(profile_dir)
 
+        tuning.save(profile_dir, getattr(self, "_tuning_rows", []))
         if trace_path is not None:
             logger.info("Selected Perfetto trace: %s", trace_path)
             logger.info(

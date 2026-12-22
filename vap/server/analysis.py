@@ -15,7 +15,9 @@ from urllib.parse import urlencode
 from vap.agent.runtime import AGENT_MODEL
 from vap.analysis import attribution as ta
 from vap.analysis import report as ar
-from vap.server import settings
+from vap.analysis import tuning_evidence
+from vap.analysis.trace_identity import trace_signature, trace_version
+from vap.server import library, settings
 from vap.server.artifacts import read_current_log_file
 from vap.server.artifacts import resolve_profile_archive_run_dir as resolve_run_dir
 
@@ -50,19 +52,6 @@ def bounded_int_arg(
     ):
         raise ValueError(f"{name} must be an integer from {low} to {high}")
     return value
-
-
-def trace_signature(files: list[Path]) -> list[list[str | int]]:
-    signature = []
-    for path in files:
-        try:
-            stat = path.stat()
-        except OSError as exc:
-            raise ValueError(f"Trace unavailable during analysis: {path.name}") from exc
-        signature.append(
-            [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino]
-        )
-    return signature
 
 
 def load_cached_attribution(
@@ -102,7 +91,14 @@ def run_attribution(
     if not trace_files:
         raise ValueError(f"Run {run_dir.name} has no PyTorch trace files")
     info = ta.run_model_info(run_dir)
-    num_layers = bounded_int_arg(args, "num_layers", info["num_layers"], 1, 1024)
+    imported = library.import_info(run_dir)
+    num_layers = bounded_int_arg(
+        args,
+        "num_layers",
+        info["num_layers"] or (imported and imported["layers"] or None),
+        1,
+        1024,
+    )
     if num_layers is None:
         raise ValueError(
             f"Cannot read num_hidden_layers for {info['model'] or run_dir.name}; pass num_layers"
@@ -147,6 +143,7 @@ def run_attribution(
         deployment=info["deployment"],
         model_shape=info["model_shape"],
     )
+    tuning_evidence.refresh_impact(run_dir, result)
     outputs = ta.write_analysis(result, run_dir / "attribution")
     return result, outputs, cached is not None
 
@@ -157,6 +154,27 @@ def attribution_download(run_dir: Path, file_path: str, label: str) -> dict[str,
         "label": f"{run_dir.name}: {label}",
         "download_url": f"/api/attribution/file?{query}",
     }
+
+
+def single_workspace(result):
+    """Use the workspace track schema with just one source. Never invent a baseline."""
+    meta = result["meta"]
+    phases = {}
+    for name, phase in result["phases"].items():
+        phases[name] = dict(
+            steps={"b": phase["steps"]},
+            timeline={"b": phase.get("token_timeline")},
+            diagnostics={"b": phase.get("diagnostics")},
+            ranks={"b": ta._rank_rows(phase, ta.steps_per_round(result, name))},
+        )
+    return dict(
+        single=True,
+        clock_sources={"b": meta.get("timeline", "raw")},
+        target_run=meta["run_dir"],
+        comparison_issues=[],
+        comparison=dict(b=ta.run_header(result), phases=phases),
+        trace_versions={"b": trace_version(meta["trace_signature"])},
+    )
 
 
 def analyze_run(args: dict[str, Any]) -> tuple[dict[str, Any], Path]:
@@ -175,6 +193,14 @@ def analyze_run(args: dict[str, Any]) -> tuple[dict[str, Any], Path]:
             attribution_download(run_dir, outputs["html"], "layer heatmap (HTML)"),
         ],
     }
+    workspace = args.get("workspace") is True
+    if workspace:
+        payload.update(single_workspace(result))
+    tuning = tuning_evidence.summary(
+        run_dir, result["meta"]["trace_signature"], full=workspace
+    )
+    if tuning:
+        payload["autotune"] = {"b": tuning} if workspace else tuning
     return payload, Path(outputs["markdown"])
 
 
@@ -207,7 +233,7 @@ def _compare_pair(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def compare_two_runs(
-    args: dict[str, Any], include_layers: bool = True
+    args: dict[str, Any], include_layers: bool = True, *, workspace: bool = False
 ) -> tuple[dict[str, Any], Path]:
     """Compare run B (target) against run A (base) per generated token, averaged over the GPUs:
     a plain difference when both use the same GPU count, otherwise the loss
@@ -219,7 +245,9 @@ def compare_two_runs(
     payload = {
         "base_run": base_dir.name,
         "target_run": target_dir.name,
-        "comparison": ta.compare_summary(pair["comparison"], include_layers),
+        "comparison": ta.compare_summary(
+            pair["comparison"], include_layers, include_timeline=workspace
+        ),
         "runs": [
             {
                 "run": run_dir.name,
@@ -245,6 +273,34 @@ def compare_two_runs(
             ),
         ],
     }
+    tuning = {
+        side: tuning_evidence.summary(
+            pair[key + "_dir"], pair[key]["meta"]["trace_signature"], full=workspace
+        )
+        for side, key in (("a", "base"), ("b", "target"))
+    }
+    if any(tuning.values()):
+        payload["autotune"] = tuning
+    if workspace:
+        comparison = payload["comparison"]
+        payload["comparison_issues"] = ta.comparison_issues(
+            comparison["a"], comparison["b"]
+        )
+        payload["trace_versions"] = {
+            side: trace_version(pair[key]["meta"]["trace_signature"])
+            for side, key in (("a", "base"), ("b", "target"))
+        }
+        payload["clock_sources"] = {
+            side: pair[key]["meta"].get("timeline", "raw")
+            for side, key in (("a", "base"), ("b", "target"))
+        }
+        for phase, data in comparison["phases"].items():
+            for row, source in zip(
+                data["kernels"],
+                pair["comparison"]["phases"][phase]["kernels"],
+                strict=False,
+            ):
+                row["name"] = source["name"]
     return payload, Path(outputs["markdown"])
 
 
@@ -455,7 +511,7 @@ def attribution_file(raw_run_dir: str | None, raw_name: str | None) -> Path:
     return path
 
 
-def list_profile_runs(args: dict[str, Any]) -> dict[str, Any]:
+def list_profile_runs(args: dict[str, Any], *, workspace=False) -> dict[str, Any]:
     limit = bounded_int_arg(args, "limit", 20, 1, 100)
     if not settings.LOGS_DIR.is_dir():
         return {"runs": []}
@@ -474,10 +530,30 @@ def list_profile_runs(args: dict[str, Any]) -> dict[str, Any]:
         profile_dir = run_dir / "vllm-profile"
         traces = ta.select_trace_files(profile_dir)[0] if profile_dir.is_dir() else []
         topology = info["topology"] or {}
+        imported = library.import_info(run_dir)
         runs.append(
             {
                 "run_dir": run_dir.name,
-                "model": info["model"],
+                "model": (
+                    imported["name"]
+                    if imported and not info["model"]
+                    else info["model"]
+                ),
+                **(
+                    {
+                        "source": (
+                            ("导入 Trace" if imported["annotated"] else "导入事件")
+                            if imported
+                            else "VAP"
+                        ),
+                        "compare": not imported or imported["annotated"],
+                        "timed": not imported
+                        and (run_dir / "vllm_bench.json").is_file(),
+                        "updated": int(run_dir.stat().st_mtime),
+                    }
+                    if workspace
+                    else {}
+                ),
                 "tensor_parallel": info["tensor_parallel"],
                 "parallel": info["parallel"],
                 "gpus": (ta.Topology(**topology).gpus if topology else None),

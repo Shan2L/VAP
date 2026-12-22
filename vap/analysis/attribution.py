@@ -27,10 +27,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from vap.analysis import critical, diagnostics
 from vap.config import parallel_sizes
 from vap.postprocess.json_trace import iter_trace_events
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 16
 # A decode step this many times longer than the phase median (warm-up, a
 # profiler flush) is dropped: one such step can double a mean of a dozen.
 OUTLIER_STEP_FACTOR = 3.0
@@ -72,7 +73,7 @@ KERNEL_CLASSES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 GPU_EVENT_CATEGORIES = {"kernel", "gpu_memcpy", "gpu_memset"}
-LAUNCH_CATEGORIES = {"cuda_runtime", "cuda_driver"}
+LAUNCH_CATEGORIES = {"cuda_runtime", "cuda_driver", "hip_runtime", "hip_driver"}
 TRACE_PATTERNS = (
     "*.pt.trace.json.gz",
     "*.pt.trace.json",
@@ -151,6 +152,7 @@ class Kernel:
     group: tuple[int, ...] | None = None
     nelems: int | None = None
     dim: str = ""
+    event_id: int | None = None
 
     @property
     def duration(self) -> float:
@@ -188,8 +190,11 @@ class RankTrace:
     unanchored_steps: int
     world_size: int | None = None
     compute_stream: Any = None
+    file_index: int = 0
+    offset_us: float = 0.0
 
     def shift(self, offset_us: float) -> None:
+        self.offset_us += offset_us
         for kernel in self.kernels:
             kernel.start += offset_us
             kernel.end += offset_us
@@ -429,7 +434,7 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
     kernels: list[Kernel] = []
     spans: list[tuple[float, float, str, Any]] = []
     launches: list[tuple[float, Any, int]] = []
-    for event in iter_trace_events(path, data):
+    for event_id, event in enumerate(iter_trace_events(path, data)):
         if not isinstance(event, dict) or event.get("ph") != "X":
             continue
         ts, dur = event.get("ts"), event.get("dur")
@@ -456,6 +461,7 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
                     collective if isinstance(collective, str) and collective else None,
                     _parse_ranks(args.get("Process Group Ranks")),
                     nelems if isinstance(nelems, int) else None,
+                    event_id=event_id,
                 )
             )
         elif category == "user_annotation" and _STEP_RE.match(name):
@@ -481,6 +487,7 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
         steps,
         unanchored,
         world if isinstance(world, int) else None,
+        file_index=fallback_rank,
     )
 
 
@@ -604,7 +611,11 @@ def pp_key(kernel: Kernel) -> PPKey:
 
 
 def match_collectives(
-    group: Sequence[Step], ranks: Sequence[RankTrace], topology: Topology
+    group: Sequence[Step],
+    ranks: Sequence[RankTrace],
+    topology: Topology,
+    *,
+    capture_members: bool = False,
 ) -> tuple[dict[int, float], list[dict[str, Any]], dict[int, list[float]]]:
     """Within each communicator the k-th collective of a step is the same
     collective on every member rank. The fastest member's kernel time is the
@@ -657,6 +668,14 @@ def match_collectives(
                     "dim": dim,
                     "op": kernels[0].op,
                     "kernel": kernels[0],
+                    **(
+                        {
+                            "members": list(zip(members, kernels, strict=True)),
+                            "ordinal": index + 1,
+                        }
+                        if capture_members
+                        else {}
+                    ),
                     "xfer_us": fastest,
                     "wait_us_mean": statistics.fmean(durations) - fastest,
                     "wait_us_max": max(durations) - fastest,
@@ -854,7 +873,62 @@ def timeline_spans(
     return [[round(start, 1), round(end, 1), kind] for start, end, kind in runs]
 
 
+def _peer_evidence(
+    records: list[dict[str, Any]], group: Sequence[Step], low: float
+) -> list[dict[str, Any]]:
+    """Keep an observed, bounded set of events, separate from the display bins.
+
+    The previous completed same-stream kernel is context, not a dependency.
+    Duration excess is independent of inter-device clock synchronization.
+    """
+    previous = {}
+    for step in group:
+        streams = {}
+        for kernel in sorted(step.kernels, key=lambda k: k.start):
+            if kernel.stream is None:
+                continue
+            prior = streams.get(kernel.stream)
+            if prior and prior.end <= kernel.start:
+                previous[id(kernel)] = prior
+            streams[kernel.stream] = kernel
+    rows = []
+    for record in sorted(records, key=lambda r: -r["wait_us_max"])[:32]:
+        members = []
+        for rank, kernel in record["members"]:
+            prev = previous.get(id(kernel))
+            members.append(
+                {
+                    "rank": rank,
+                    "stream": kernel.stream,
+                    "correlation": kernel.correlation,
+                    "event_id": kernel.event_id,
+                    "start_us": round(kernel.start - low, 3),
+                    "duration_us": round(kernel.duration, 3),
+                    "excess_us": round(kernel.duration - record["xfer_us"], 3),
+                    "kernel": _kernel_name(kernel.name, 256),
+                    "previous": _kernel_name(prev.name, 256) if prev else None,
+                    "gap_us": round(kernel.start - prev.end, 3) if prev else None,
+                }
+            )
+        rows.append(
+            {
+                "dim": record["dim"],
+                "op": record["op"],
+                "ordinal": record["ordinal"],
+                "max_excess_us": round(record["wait_us_max"], 3),
+                "match": (
+                    "group"
+                    if all(k.group for _, k in record["members"])
+                    else "inferred"
+                ),
+                "members": members,
+            }
+        )
+    return rows
+
+
 def _token_timeline(
+    plans,
     groups: Sequence[Sequence[Step]],
     ranks: Sequence[RankTrace],
     engine: Topology,
@@ -873,7 +947,14 @@ def _token_timeline(
     chosen = min(range(len(groups)), key=lambda index: abs(lengths[index] - middle))
     group = groups[chosen]
     low, high = span(group)
-    waits = match_collectives(group, ranks, engine)[0]
+    waits, matches, _ = match_collectives(group, ranks, engine, capture_members=True)
+    roles = {}
+    for rank, step in zip(ranks, group, strict=True):
+        markers = [k for k in step.kernels if is_marker(k)]
+        plan = plans[engine.stage(rank.rank)]
+        roles.update({id(k): plan.marker_role(i) for i, k in enumerate(markers)})
+    for row in matches:
+        row["role"] = roles.get(id(row["kernel"]))
     intervals = {
         rank.rank: step_intervals(step, waits, pp_floor, spilled[rank.rank][id(step)])
         for rank, step in zip(ranks, group)
@@ -882,10 +963,30 @@ def _token_timeline(
         "window_us": round(high - low, 1),
         "steps": 1,
         "median_of": len(groups),
+        "sample_index": chosen,
+        "matched_total": len(matches),
+        "critical": critical.build(group, ranks, matches),
+        "peers": _peer_evidence(matches, group, low),
+        # Compact links cover all matches, including those outside the top 32.
+        "links": [
+            {
+                "op": row["op"],
+                "dim": row["dim"],
+                "ordinal": row["ordinal"],
+                "inferred": any(not k.group for _, k in row["members"]),
+                "events": [
+                    [rank, k.event_id, round(k.duration, 3)]
+                    for rank, k in row["members"]
+                ],
+            }
+            for row in matches
+        ],
         "ranks": [
             {
                 "rank": rank.rank,
                 "stage": engine.stage(rank.rank),
+                "file_index": rank.file_index,
+                "origin_us": low - rank.offset_us,
                 "spans": timeline_spans(intervals[rank.rank], low, high),
             }
             for rank in ranks
@@ -1282,11 +1383,14 @@ def analyze(
     )
     step_series: dict[str, list[float]] = defaultdict(list)
     counts = Counter(incomplete_steps=len(groups) - len(complete))
+    scans = defaultdict(diagnostics.StepDiagnostics)
     for group in kept:
         phase = group[0].phase
         step_names[phase][group[0].name] += 1
         sequences[phase].append(step_sequences(group[0].name))
-        waits, records, offsets = match_collectives(group, ranks, engine)
+        waits, records, offsets = match_collectives(
+            group, ranks, engine, capture_members=True
+        )
         for member, values in offsets.items():
             end_offsets[member].extend(values)
         rank_totals: list[float] = []
@@ -1343,6 +1447,20 @@ def analyze(
                             "wait_us_max": kernel.duration - xfer,
                         }
                     )
+        scans[phase].observe(
+            group,
+            ranks,
+            engine,
+            records,
+            {
+                r.rank: sum(
+                    samples[phase][STEP_KEY][r.rank][-1][k]
+                    for k in (*HIDING, "overlap")
+                )
+                for r in ranks
+            },
+            HIDING,
+        )
         position_of = {
             id(kernel): position
             for position, step in enumerate(group)
@@ -1354,6 +1472,8 @@ def analyze(
             for index, kernel in enumerate(markers)
         }
         for record in records:
+            record.pop("members")
+            record.pop("ordinal")
             kernel = record.pop("kernel")
             position = position_of[id(kernel)]
             owner, markers = ranks[position], step_markers[position]
@@ -1414,6 +1534,7 @@ def analyze(
             )
         rank_steps = len(step_series[phase]) * len(ranks)
         phases[phase] = {
+            "diagnostics": scans[phase].summary(),
             "steps": len(step_series[phase]),
             "step_names": dict(step_names[phase].most_common()),
             "sequences_per_step": statistics.fmean(sequences[phase]),
@@ -1437,7 +1558,7 @@ def analyze(
                 else {}
             ),
             "token_timeline": _token_timeline(
-                by_phase[phase], ranks, engine, pp_floor, spilled
+                plans, by_phase[phase], ranks, engine, pp_floor, spilled
             ),
         }
 
@@ -1937,6 +2058,7 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
             "best_speedup": total_a / ideal_total if ideal_total else None,
             "round_delta_se_us": noise,
             "round": {"a": round_a, "b": round_b},
+            "waterfall": critical.waterfall(round_a, round_b),
             "change": {c: round_b[c] - ideal_a[c] for c in CATEGORIES},
             "metrics": {
                 "a": derived_metrics(round_a),
@@ -1955,6 +2077,10 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
             },
             "ranks": {"a": _rank_rows(left, spr_a), "b": _rank_rows(right, spr_b)},
             "work": {"a": work_model(base, phase), "b": work_model(target, phase)},
+            "diagnostics": {
+                "a": left.get("diagnostics", {}),
+                "b": right.get("diagnostics", {}),
+            },
             "timeline": {
                 "a": left.get("token_timeline"),
                 "b": right.get("token_timeline"),
@@ -2970,6 +3096,17 @@ def render_analysis_markdown(result: dict[str, Any]) -> str:
             f"## Phase `{phase}`: {data['steps']} steps, {data['sequences_per_step']:.0f} sequences each",
             "",
         ]
+        for path_line in critical.report(data.get("token_timeline")):
+            lines.append("- " + path_line)
+        scan = data.get("diagnostics", {})
+        candidates = diagnostics.impact_brief(scan) + diagnostics.brief(scan)
+        if candidates:
+            lines += [
+                "### Screening signals (local durations, not additive savings)",
+                "",
+            ]
+            lines.extend("- " + item for item in candidates)
+            lines.append("")
         lines += [f"### Time breakdown (µs {unit}, mean over GPUs)", ""]
         lines += _md_table(
             ["Category", "µs", "Share %"],
@@ -3525,6 +3662,35 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
 def render_compare_markdown(result: dict[str, Any]) -> str:
     lines = [f"# {comparison_title(result)}", "", "## Findings", ""]
     lines += [f"- {item['text']}" for item in compare_findings(result)]
+    for phase, data in result["phases"].items():
+        if wf := data.get("waterfall"):
+            lines.extend(
+                [
+                    "",
+                    f"### {phase} observed B minus A ({wf['delta']:+.3f} us per GPU)",
+                    "",
+                ]
+            )
+            lines.extend(
+                f"- {row['key']} {row['delta']:+.3f} us"
+                for row in wf["items"]
+                if row["delta"]
+            )
+            lines.append(f"- Rounding residual {wf['residual']:+.3f} us")
+        for side, timeline in data.get("timeline", {}).items():
+            for path_line in critical.report(timeline):
+                lines.append(f"- {side.upper()} {path_line}")
+        for side, scan in data.get("diagnostics", {}).items():
+            if scan.get("items") or diagnostics.impact_brief(scan):
+                lines += [
+                    "",
+                    f"### {side.upper()} {phase} screening signals (not additive savings)",
+                    "",
+                ]
+                lines.extend(
+                    "- " + item
+                    for item in diagnostics.impact_brief(scan) + diagnostics.brief(scan)
+                )
     lines += ["", *comparison_appendix(result)]
     return "\n".join(lines)
 
@@ -3818,6 +3984,9 @@ def agent_summary(
             "steps": data["steps"],
             "sequences_per_step": data["sequences_per_step"],
             "steps_per_round": spr,
+            "screening": diagnostics.shortlist(data.get("diagnostics", {})),
+            "barrier_impact": diagnostics.impact_brief(data.get("diagnostics", {})),
+            "critical_path": critical.brief(data.get("token_timeline")),
             "breakdown_us": _rounded(step),
             "metrics": _rounded(derived_metrics(step), 4),
             "stages": [
@@ -3896,6 +4065,10 @@ def compare_summary(
         }
         entry["round"] = _rounded(data["round"])
         entry["change"] = _rounded(data["change"])
+        entry["waterfall"] = data.get("waterfall")
+        entry["critical_path"] = {
+            s: critical.brief(t) for s, t in data.get("timeline", {}).items()
+        }
         entry["groups"] = {
             side: _rounded(_group_values(data["round"][side])) for side in ("a", "b")
         } | {"change": _rounded(_group_values(data["change"]))}
@@ -3922,6 +4095,16 @@ def compare_summary(
         }
         if include_timeline:
             entry["timeline"] = data["timeline"]
+            entry["diagnostics"] = data.get("diagnostics", {})
+        else:
+            entry["barrier_impact"] = {
+                side: diagnostics.impact_brief(scan)
+                for side, scan in data.get("diagnostics", {}).items()
+            }
+            entry["screening"] = {
+                side: diagnostics.shortlist(scan)
+                for side, scan in data.get("diagnostics", {}).items()
+            }
         entry["stages"] = {
             side: [
                 {

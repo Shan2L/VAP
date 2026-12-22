@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VAP · 并行性能分析</title>
+  <link rel="stylesheet" href="workspace.css" />
+  <link rel="stylesheet" href="/public/shell.css" />
+  <body class="vapAnalysis">
+  <header class="vapBar">
+    <a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a>
+    <a href="/" class="nav">实验启动</a>
+    <button id="scaling" class="nav">扩展诊断</button
+    ><button class="nav current" id="compare">性能分析</button>
+    <button class="nav" id="runsTab" hidden>实验记录</button>
+    <button class="ml" id="guide">分析说明</button>
+    <details id="files" hidden>
+      <summary>下载报告</summary>
+      <div id="downloads"></div>
+    </details>
+  </header>
+  <main id="pair">
+    <form id="selectRuns" class="row">
+      <div id="runMode" class="seg" role="group" aria-label="分析模式">
+        <button type="button" aria-pressed="true">单次分析</button>
+        <button type="button" aria-pressed="false">A/B 对比</button>
+      </div>
+      <label id="baseField" hidden
+        >基线 A<select id="base" required disabled></select
+      ></label>
+      <button type="button" id="swap" hidden title="交换运行">⇄</button>
+      <label
+        ><span id="targetCaption">运行</span
+        ><select id="target" required></select
+      ></label>
+      <details id="runOptions">
+        <summary>高级设置</summary>
+        <div class="optionsMenu">
+          <label
+            >Decoder 层数
+            <input
+              id="depth"
+              type="number"
+              min="1"
+              max="1024"
+              placeholder="自动识别"
+          /></label>
+          <label class="row"
+            ><input type="checkbox" id="refresh" />忽略缓存，重新解析</label
+          >
+          <button type="button" id="reload">刷新运行列表</button>
+        </div>
+      </details>
+      <button type="submit" id="analyze">开始分析</button>
+    </form>
+    <div id="message" role="status"></div>
+    <div id="result" hidden>
+      <div id="kpis"></div>
+      <div class="workspace">
+        <section class="board">
+          <div class="row tabs" id="tabbar">
+            <div class="tabs" id="tabs">
+              <button>时间归因</button><button>Trace 对照</button
+              ><button>Rank 分布</button><button>层对比</button
+              ><button>Kernel</button><button>跨卡通信</button
+              ><button>源事件</button><button id="pathTab">关键路径</button
+              ><button id="gapTab">扩展偏差</button>
+            </div>
+            <select class="ml" id="phase" aria-label="阶段"></select>
+          </div>
+          <div id="canvas"></div>
+        </section>
+        <aside>
+          <div class="tabs" id="sideTabs">
+            <button id="details">详情</button
+            ><button id="notes">分析发现</button
+            ><button id="chat">✧ 对话</button>
+          </div>
+          <div id="inspect"></div>
+          <div hidden id="findings"></div>
+          <div id="conversation" hidden>
+            <div id="log">
+              <p>
+                点选事件、层、Rank 或框选时间片添加证据。写下问题后转到
+                Agent，确认后再发送。
+              </p>
+            </div>
+            <div id="draft">
+              <div id="refs"></div>
+              <textarea id="ask" rows="4" placeholder="输入问题…"></textarea>
+              <div class="row">
+                <button id="add">＋ 当前证据</button
+                ><button id="clear">清空</button
+                ><button class="ml" id="send">转到 Agent ↗</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="row status" id="status"></div>
+    </div>
+  </main>
+  <main hidden id="lab">
+    <div class="row heading">
+      <div>
+        <h2>TP 扩展诊断</h2>
+        <p id="scope">
+          选择 vap scaling analyze 导出的 scaling.json 文件，在浏览器本地解析。
+        </p>
+      </div>
+      <select class="ml" id="workload" aria-label="负载" hidden></select
+      ><button id="assess" hidden>服务目标与收益</button
+      ><label class="upload"
+        >导入 scaling.json<input id="file" type="file" accept=".json"
+      /></label>
+    </div>
+    <p id="importError" role="status"></p>
+    <div class="workspace" hidden id="sweep">
+      <section>
+        <div class="tabs" id="modes">
+          <button>吞吐扩展</button><button>帕累托前沿</button
+          ><span class="ml" id="unit"></span>
+        </div>
+        <div class="row key" id="key"></div>
+        <div id="plot"></div>
+        <div id="fleet"></div>
+        <div id="limits"></div>
+      </section>
+      <aside><div id="find"></div></aside>
+    </div>
+  </main>
+  <dialog id="decision" aria-labelledby="decisionTitle">
+    <div class="row decisionTop">
+      <h2 id="decisionTitle">部署评估</h2>
+      <button class="ml quiet" id="closeDecision">关闭　×</button>
+    </div>
+    <p id="decisionScope"></p>
+    <div class="tabs" id="decisionModes">
+      <button aria-pressed="true">服务目标与选型</button
+      ><button aria-pressed="false">客户收益</button>
+    </div>
+    <div id="decisionSlo">
+      <div class="decisionInputs" id="sloInput">
+        <label
+          >首 Token 上限 · 秒<input
+            id="sloFirst"
+            type="number"
+            min="0"
+            step="any"
+            required
+        /></label>
+        <label
+          >每 Token 上限 · ms<input
+            id="sloToken"
+            type="number"
+            min="0"
+            step="any"
+            required
+        /></label>
+        <label
+          >每轮达标率 · %<input
+            id="sloRate"
+            type="number"
+            min="0"
+            max="100"
+            step="any"
+            required
+        /></label>
+        <button id="resetSlo">恢复报告值</button>
+      </div>
+      <p id="sloHint"></p>
+      <div id="sloConclusion" role="status"></div>
+      <div class="decisionTable">
+        <table>
+          <thead>
+            <tr>
+              <th>配置</th>
+              <th>最差轮达标率</th>
+              <th>合格请求/s/卡</th>
+              <th>卡时/百万合格请求</th>
+              <th>结果</th>
+            </tr>
+          </thead>
+          <tbody id="sloRows"></tbody>
+        </table>
+      </div>
+      <small
+        >同一请求须同时满足两项延迟上限，每轮均须达到比例。每卡有效吞吐取各轮平均。卡时假设负载保持不变。</small
+      >
+      <div class="row decisionFoot">
+        <span>原始吞吐与延迟前沿保持不变</span
+        ><button id="toRoi" class="ml">比较客户收益 →</button>
+      </div>
+    </div>
+    <div id="decisionRoi" hidden>
+      <div class="decisionInputs">
+        <label>实测对照 A<select id="roiA"></select></label>
+        <label>实测候选 B<select id="roiB"></select></label>
+      </div>
+      <p id="runHint"></p>
+      <div class="decisionTable" id="runTable" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th>实验 ID</th>
+              <th>GPU 数</th>
+              <th>耗时 (s)</th>
+              <th>合格请求</th>
+              <th>达标率</th>
+              <th>实测卡时</th>
+            </tr>
+          </thead>
+          <tbody id="runRows"></tbody>
+        </table>
+      </div>
+      <p id="baseHealth"></p>
+      <div class="decisionInputs" id="scenarioFields" hidden>
+        <label
+          >月合格请求数<input type="number" min="1" id="volume" value="1000000"
+        /></label>
+        <label
+          >成本口径<select id="billing">
+            <option value="gpu">按卡时付费</option>
+            <option value="node">整机租赁</option>
+            <option value="own">自有服务器</option>
+          </select></label
+        >
+      </div>
+      <div id="roiSummary" role="status"></div>
+      <div id="cashFields">
+        <div class="decisionInputs" id="priceFields"></div>
+        <div class="decisionInputs">
+          <label
+            >其他月支出 A<input
+              id="otherA"
+              type="number"
+              min="0"
+              placeholder="无则填 0"
+          /></label>
+          <label
+            >其他月支出 B<input
+              id="otherB"
+              type="number"
+              min="0"
+              placeholder="无则填 0"
+          /></label>
+          <label
+            >一次性迁移投入<input
+              id="invest"
+              type="number"
+              min="0"
+              placeholder="同一币种"
+          /></label>
+        </div>
+        <p id="cashHint"></p>
+        <div id="cashResult" aria-live="polite"></div>
+        <details>
+          <summary>计算方法与适用范围</summary>
+          <p>
+            实测卡时 = 本次耗时（秒）× GPU 数 ÷ 3600。月卡时估算 = 实测卡时 ×
+            月合格请求数 ÷
+            本次合格请求数。两档配置均须每轮达标，折算只用所选两次计时。月现金节省
+            = A 月支出 − B 月支出。首年现金 ROI =（12 × 月现金节省 −
+            一次性投入）÷ 一次性投入。空值按未知处理，投入为零不报比率。
+          </p>
+          <p>
+            固定并发不能代表最大安全到达率。更换部署前请核实峰值负载、副本共置和冗余要求。此处是同负载情景估算，尚未计入客户实际账单或工具贡献。
+          </p>
+        </details>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="library" aria-labelledby="libTitle">
+    <div class="row"><h2 id="libTitle">实验记录</h2><button class="ml" id="libReload">刷新</button><button id="libClose">关闭</button></div>
+    <div class="libPanel">
+       <div class="row"><strong>导入一次采集</strong><label class="ml">模型层数 <input id="libLayers" type="number" min="1" max="1024" placeholder="可选"></label><button id="libPick" class="libPrimary">导入 Trace</button><input type="file" id="libFile" accept=".json,.gz,.zip" hidden></div>
+       <p>单卡选 JSON 或 JSON.GZ，多卡选包含各 Rank 原始 .trace.json 或 .trace.json.gz 的 ZIP。上限 2 GiB，导入后保存在本机。缺少步标记或模型层数时仅浏览事件。</p>
+    </div>
+    <div class="row" id="libReports" hidden><strong>实测报告</strong><select id="libReport" class="ml" aria-label="实测报告"></select><button id="libShow">查看扩展诊断</button></div>
+    <div id="libFeedback" role="status"></div>
+    <div class="row"><strong>最近运行</strong><span id="libCount"></span></div>
+    <div id="libList"></div>
+    <div id="libBench" hidden>
+      <p>勾选相同硬件上的无采集计时。相同轮次的不同 TP 填同一编号，例如 p1。每次重复使用新的编号。</p>
+      <div class="row"><input id="libHardware" placeholder="硬件型号与环境标识" aria-label="硬件型号与环境标识" maxlength="100"><button class="libPrimary ml" id="libGenerate">生成扩展诊断</button></div>
+    </div>
+  </dialog>
+  <dialog id="help">
+    <button onclick="this.parentNode.close()">关闭</button>
+    <p>
+      运行取自当前服务最近 50 个记录。采集数据按阶段折算为每个生成 token
+      的每卡平均时间。计时仅使用 profiler 关闭且可比较的运行。参考模型只对纯
+      TP、活跃序列一致的可比数据开放，计算按卡数缩放，其余开销不变。差额不代表可回收收益。
+    </p>
+    <p>
+      时间轴按代表步分桶、分别归零，重叠仅计一次。Collective
+      依据通信组、顺序和操作匹配，缺通信组时按拓扑推断。时长超出组内最短成员的部分为等待估计。前一个同流
+      Kernel 仅提供上下文。原始时钟不用于跨 Rank 到达排序。
+    </p>
+    <p>
+      扩展诊断读取版本 1 的 scaling.json。前沿取单卡吞吐最高、各轮 TTFT P95
+      最大值最低的非支配点。服务门槛取生成报告时的设置。导出时加
+      --include-latencies 可在本地重算服务目标。旧汇总保留原始门槛。
+    </p>
+    <p>
+      源事件按每个 Rank 文件单独索引。事件 ID 按文件内事件对象从 0
+      编号。时间相对所选阶段代表步的起点，负值表示更早的活动。Correlation
+      匹配到唯一一次启动后，再按相同进程和线程的 External ID 查找 CPU 算子。缺少
+      ID 时只展示时间包含关系。多个 Kernel
+      可共享一次图启动。通信组链接仅覆盖代表步。
+    </p>
+    <p>
+      自动筛查逐步检查完整、未被剔除的样本。相同线索至少在 3
+      步且不少于一半保留步中命中才标为重复。通信按组内序号匹配，重复出现时最长成员可以变化。计算只在相同
+      TP
+      组内比较，专家路由等工作量变化也可能造成偏差。点开判定依据可查看阈值。各信号不能相加。
+    </p>
+  </dialog>
+  <script src="workspace.js"></script>
+  <script src="diagnostics.js"></script>
+  <script src="events.js"></script>
+  <script src="critical.js"></script>
+  <script src="kernel-gap.js"></script>
+  <script src="decisions.js"></script>
+  <script src="scaling.js"></script>
+</html>

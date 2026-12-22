@@ -13,6 +13,11 @@ from .server.settings import DEFAULT_SERVER_HOST
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["scaling"]:
+        from .analysis import scaling
+
+        raise SystemExit(scaling.main(argv[1:]))
+
     if argv[:1] == ["attribute"]:
         from .analysis import attribution
 
@@ -35,6 +40,12 @@ def main(argv: list[str] | None = None) -> None:
 
     clean_parser = subparsers.add_parser("clean", help="Remove generated VAP logs")
     clean_parser.add_argument("--logs-dir", default=str(VAP_LOGS_DIR))
+
+    subparsers.add_parser(
+        "scaling",
+        help="Analyze offline tensor-parallel sweeps and joint latency goals",
+        add_help=False,
+    )
 
     attribute_parser = subparsers.add_parser(
         "attribute",
