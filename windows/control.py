@@ -15,6 +15,18 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from http.cookies import SimpleCookie
+
+if __package__:
+    from . import studio
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import studio
+
+SESSION = secrets.token_urlsafe(32)
+EXPIRES = 0
+DESK = None
+
 
 ROOT = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 18990)
@@ -104,12 +116,95 @@ class Control(BaseHTTPRequestHandler):
             + NONCE
             + "'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         )
+        if getattr(self, "grant", False):
+            self.send_header(
+                "Set-Cookie",
+                f"vap_desk={SESSION}; Path=/studio; Max-Age=28800; HttpOnly; SameSite=Strict",
+            )
         self.end_headers()
         self.wfile.write(payload)
 
+    def authorized(self):
+        cookie = SimpleCookie(self.headers.get("Cookie", "")).get("vap_desk")
+        return bool(
+            cookie
+            and time.monotonic() < EXPIRES
+            and hmac.compare_digest(cookie.value, SESSION)
+        )
+
+    def desk(self):
+        if not self.authorized():
+            return self.send(401, {"message": "请重新登录 Windows 主控"})
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 16384:
+                raise ValueError()
+            data = json.loads(self.rfile.read(size))
+            action = data["action"]
+            target = data["target"]
+            if target not in PROFILES:
+                raise ValueError()
+            if action == "history":
+                result = DESK.history()
+            elif action == "archive":
+                result = DESK.report(data["id"])
+            elif action == "node":
+                result = {"url": launch(target)}
+            elif action == "connect":
+                result = DESK.connect(
+                    target, studio.Node(target, PROFILES[target][1], launch(target))
+                )
+            elif action == "report":
+                node, _, info = DESK.nodes[target]
+                studio.require(
+                    data["name"] in info["reports"], "请重新连接节点刷新报告"
+                )
+                result = node.call("library/scaling", {"report": data["name"]})
+            elif action == "measure":
+                node, _, info = DESK.nodes[target]
+                runs = data["runs"]
+                allowed = {r["run_dir"] for r in info["runs"] if r["timed"]}
+                studio.require(
+                    1 <= len(runs) <= 50 and all(i["run"] in allowed for i in runs),
+                    "请选择当前机器的计时记录",
+                )
+                result = node.call(
+                    "library/scaling", {"runs": runs, "hardware": node.name}
+                )
+            elif action == "preview":
+                result = DESK.preview(target, data["params"])
+            elif action == "start":
+                result = DESK.start(target, data["id"])
+            elif action == "halt":
+                result = DESK.halt(data["id"])
+            else:
+                raise ValueError()
+        except studio.Problem as e:
+            return self.send(409, {"message": str(e)})
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            return self.send(400, {"message": "请检查参数、计时记录或重新连接节点"})
+        except (OSError, subprocess.SubprocessError, studio.http.client.HTTPException):
+            return self.send(
+                503, {"message": "节点连接或存储失败，请检查 SSH 和本地服务"}
+            )
+        self.send(200, {"data": result})
+
     def do_GET(self):
-        if self.headers.get("Host") != HOST or urlsplit(self.path).path != "/":
+        path = urlsplit(self.path).path
+        if self.headers.get("Host") != HOST or path not in ("/", "/studio"):
             return self.send(404, {})
+        if path == "/studio" and self.authorized():
+            source = ROOT / "decisions.js"
+            if not source.is_file():
+                source = ROOT.parent / "public/decisions.js"
+            html = (ROOT / "studio.html").read_text(encoding="utf8")
+            for key, f in (
+                ("STYLE", ROOT / "studio.css"),
+                ("DECISIONS", source),
+                ("SCRIPT", ROOT / "studio.js"),
+            ):
+                html = html.replace("__" + key + "__", f.read_text(encoding="utf8"))
+            return self.send(200, html.replace("__NONCE__", NONCE), "text/html")
         self.send(
             200,
             (ROOT / "control.html")
@@ -120,13 +215,15 @@ class Control(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (
-            self.path != "/connect"
+            self.path not in ("/connect", "/studio/api")
             or self.headers.get("Host") != HOST
             or self.headers.get("Origin") != "http://" + HOST
             or self.headers.get("Content-Type") != "application/json"
             or self.headers.get("X-Vap-Control") != NONCE
         ):
             return self.send(403, {})
+        if self.path == "/studio/api":
+            return self.desk()
         try:
             size = int(self.headers["Content-Length"])
             if not 0 < size <= 2048:
@@ -148,7 +245,16 @@ class Control(BaseHTTPRequestHandler):
                 FAILURES.append(now)
                 return self.send(401, {})
             FAILURES.clear()
-            url = launch(target)
+            global EXPIRES, DESK
+            EXPIRES = time.monotonic() + 28800
+            self.grant = True
+            if DESK is None:
+                DESK = studio.Coordinator(verifier_path().parent / "batches")
+            url = (
+                "/studio?target=" + target
+                if data.get("studio") is True
+                else launch(target)
+            )
         except (OSError, ValueError, subprocess.SubprocessError):
             return self.send(503, {})
         finally:

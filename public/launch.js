@@ -1,4 +1,14 @@
 "use strict";
+{
+  const desk = document.getElementById("windowsDesk");
+  const target = { 18998: "cse8", 19007: "cse17", 18992: "wsl" }[location.port];
+  if (desk && target && location.hostname === "127.0.0.1") {
+    desk.href = "http://localhost:18990/studio?target=" + target;
+    desk.hidden = false;
+    desk.target = "_blank";
+    desk.rel = "noopener noreferrer";
+  }
+}
 if (location.hash === "#analysis-draft")
   location.replace("/public/index.html#analysis-draft");
 if (new URLSearchParams(location.search).has("token"))

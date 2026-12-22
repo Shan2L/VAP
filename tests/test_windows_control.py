@@ -68,3 +68,33 @@ class WindowsControlTests(unittest.TestCase):
             self.assertEqual(self.post("invalid"), 401)
         self.assertEqual(self.post(), 429)
         self.launch.assert_not_called()
+
+    def test_desk_requires_login_and_does_not_dispatch_on_entry(self):
+        headers = {
+            "Host": control.HOST,
+            "Origin": "http://" + control.HOST,
+            "Content-Type": "application/json",
+            "X-Vap-Control": control.NONCE,
+        }
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(conn.close)
+
+        def send(path, data):
+            conn.request("POST", path, json.dumps(data), headers)
+            response = conn.getresponse()
+            return response, json.loads(response.read())
+
+        payload = dict(action="history", target="cse8")
+        self.assertEqual(send("/studio/api", payload)[0].status, 401)
+        with patch.object(control, "DESK", None), patch.object(control, "EXPIRES", 0):
+            r, data = send(
+                "/connect",
+                dict(studio=True, target="cse8", password="test-only-password"),
+            )
+            self.assertEqual(data["url"], "/studio?target=cse8")
+            headers["Cookie"] = r.getheader("Set-Cookie").split(";")[0]
+            self.assertEqual(send("/studio/api", payload)[1]["data"], [])
+            self.assertEqual(
+                send("/studio/api", dict(action="run", target="cse8"))[0].status, 400
+            )
+            self.launch.assert_not_called()
