@@ -546,3 +546,18 @@ main>.bar>div:first-child{min-width:0}
 #modelSummary strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550;font-size:14px}
 #modelSummary button{margin-left:auto;flex:none;color:var(--mint);border-color:#376662;background:#163339}
 #modelSummary button:hover{background:#1d474b}
+
+#layout #machines>.target{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:12px}
+.switchMode{display:flex;gap:3px;background:#091322;border:1px solid var(--vap-edge);padding:3px;border-radius:8px}
+#layout #machines .switchMode button{height:28px;min-height:28px;padding:0 13px;background:transparent;border:1px solid transparent;box-shadow:none;color:var(--dim)}
+#layout #machines .switchMode button[aria-pressed=true]{background:#183c44;border-color:#367570;color:#93efd9;box-shadow:inset 0 1px #ccfffe12}
+#layout #machines .switchMode button:hover{color:#fff}
+#net .pick[data-state=slot]{border:1px dashed #66b8b3;background:#0f2536e8}
+#net .pick[data-state=slot] b,#addServer{color:#8de8cf}
+#workerInput{width:100%;min-height:92px;font:14px/1.6 var(--mono);padding:10px;margin:8px 0;resize:vertical}
+@media(max-width:600px){
+ #layout #machines>.target{grid-template-columns:minmax(0,1fr) auto;gap:7px}
+ .switchMode{grid-column:1/-1;justify-self:start}
+ #cluster .topoBar{flex-wrap:wrap}
+}
+@media(max-width:1150px){#cluster .topoBar #netSummary{display:none}}

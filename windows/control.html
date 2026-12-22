@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAP · 连接工作区</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0,#193555,transparent 70%),#080f1a;color:#eff6ff;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}header{display:flex;align-items:center;gap:10px;height:55px;padding:0 3.5vw;border-bottom:1px solid #29415b;background:#09121e}strong{font-size:20px;letter-spacing:-1px}header span{border-left:1px solid #344355;padding-left:18px;margin-left:10px;color:#bdcce1}main{display:grid;place-items:center;min-height:calc(100dvh - 55px);padding:22px}form{width:min(100%,485px);padding:30px 32px;background:linear-gradient(140deg,#14253a,#0b1422);border:1px solid #324963;border-radius:18px;box-shadow:0 25px 80px #03070f66,inset 0 1px #ffffff0e}h1{margin:0;font-size:23px;font-weight:600}p{margin:5px 0 20px;color:#a6b9d1;font-size:13px}.path{display:flex;align-items:center;justify-content:center;gap:25px;background:radial-gradient(ellipse at 50% 90%,#193254,transparent),#081322;border-radius:10px;border:1px solid #2a4059;padding:22px 0;margin-bottom:22px}.machine{display:grid;gap:8px;justify-items:center;font:12px Consolas,monospace;min-width:90px;color:#cfdded}.path svg{width:60px;height:50px;fill:#162f4d;stroke:#90bff5;stroke-width:1.5;stroke-linejoin:round}#wire{position:relative;flex:1;max-width:115px;height:2px;background:#385371}#wire:before{content:attr(data-kind);position:absolute;inset:auto 0 8px;text-align:center;font:11px Consolas,monospace;color:#89a9c9;letter-spacing:1px}.busy #wire:after{content:"";position:absolute;width:40%;height:2px;background:linear-gradient(90deg,transparent,#80ffe1);animation:move 1s infinite linear}@keyframes move{from{left:0}to{left:60%}}input,select,button{display:block;width:100%;padding:0 13px;border-radius:8px;background:#0b1421;border:1px solid #364e68;color:inherit;font:inherit;height:43px;outline-offset:3px;outline-color:#7ee3cc}label{display:grid;gap:6px;margin:16px 0;color:#c5d4e9;font-size:13px}button{margin-top:24px;background:#6be1c8;color:#092a2b;cursor:pointer;font-weight:650;border-color:#87edd8}button:disabled{opacity:.7;cursor:progress}#note{font-size:12px;color:#a6b9d1;text-align:center;margin-top:14px;min-height:20px}#note.error{color:#ff99a2}@media(max-width:450px){form{padding:20px}.path{gap:5px}}@media(prefers-reduced-motion:reduce){.busy #wire:after{animation:none}}
+</style>
+<header><svg width="28" viewBox="0 0 36 28"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg><strong>VAP</strong><span>本地控制台</span></header>
+<main><form id="login">
+<h1>连接工作区</h1><p>选择运行实验的 Linux 主机，连接后配置 GPU 和集群。</p>
+<div class="path" aria-hidden="true">
+<div class="machine"><svg viewBox="0 0 64 52"><rect x="5" y="4" width="54" height="35" rx="4"/><path d="M24 47h16M32 39v8M6 33h52"/><path fill="#76e7ce" stroke="none" d="M24 12h7v7h-7zm9 0h7v7h-7zm0 9h7v7h-7zm-9 0h7v7h-7z"/></svg>Windows</div>
+<div id="wire" data-kind="SSH"></div>
+<div class="machine"><svg viewBox="0 0 64 52"><path d="M7 15L20 4h37v34L44 49H7z"/><path fill="#254364" d="M7 15L20 4h37L44 15z"/><path d="M44 15v34M7 26h37l13-11M7 37h37l13-11"/><path d="M13 21h6m-6 11h6m-6 11h6" stroke="#6be1c8" stroke-width="3"/></svg><span id="dest">cse-ai-8</span></div></div>
+<label>Linux 主机<select id="target"><option value="cse8">cse-ai-8　·　SSH</option><option value="wsl">本机 Ubuntu　·　WSL 2</option></select></label>
+<label>本地口令<input type="password" id="password" required maxlength="256" autocomplete="current-password" placeholder="输入工作区口令"></label>
+<button id="connect" type="submit">连接并打开</button><div id="note" role="status">口令仅在 Windows 本机校验</div></form></main>
+<script nonce="__NONCE__">
+const $=id=>document.getElementById(id),target=$("target"),password=$("password"),note=$("note")
+target.value=location.search==="?target=wsl"?"wsl":"cse8"
+target.onchange=()=>{$("dest").textContent=target.value==="wsl"?"Ubuntu":"cse-ai-8";$("wire").dataset.kind=target.value==="wsl"?"WSL":"SSH"}
+target.onchange()
+password.focus()
+$("login").onsubmit=async e=>{
+ e.preventDefault()
+ const button=$("connect")
+ if(button.disabled)return
+ const body=JSON.stringify({target:target.value,password:password.value})
+ password.value=""
+ target.disabled=password.disabled=button.disabled=true
+ button.textContent="正在连接…"
+ note.className=""
+ note.textContent=target.value==="wsl"?"正在打开 Ubuntu 工作区…":"正在验证口令并连接 Linux 服务…"
+ document.body.classList.add("busy")
+ try{
+ const res=await fetch("/connect",{method:"POST",headers:{"Content-Type":"application/json","X-Vap-Control":"__NONCE__"},body})
+ if(!res.ok)throw Error(({401:"口令不正确，请重新输入",409:"已有连接正在进行",429:"尝试次数过多，请稍后再试",403:"页面已过期，请刷新后重试"})[res.status]||"连接失败，请检查主机和本地连接设置")
+ const {url}=await res.json()
+ location.replace(url)
+ }catch(err){
+ document.body.classList.remove("busy")
+ target.disabled=password.disabled=button.disabled=false
+ button.textContent="连接并打开"
+ note.textContent=err.message
+ note.className="error"
+ password.focus()
+ }
+}
+</script></html>

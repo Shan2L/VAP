@@ -81,7 +81,7 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="vi
 <title>VAP · 工作区</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;color:#ebf6ff;font:14px/1.8 system-ui;background:#091321}main{width:min(78vw,420px);background:#101c2b;border:1px solid #2e465b;border-radius:16px;padding:32px}h1{font-size:22px;margin:12px 0}strong{color:#72e2d1;letter-spacing:2px}p{color:#b0c4da}b{color:white}</style>
 <main><strong>VAP　/　WORKSPACE</strong><h1>打开工作区</h1>
-<p>请双击 <b>__COMMAND__</b>，启动器会自动连接并在默认浏览器中打开。</p></main>
+<p>__CONTROL__请双击 <b>__COMMAND__</b> 打开本地控制台。</p></main>
 <script>
 (async()=>{
  if(location.pathname!=="/open")return;
@@ -102,7 +102,16 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="vi
 
 
 def page(handler):
-    content = PAGE.replace("__COMMAND__", os.environ["VAP_BROWSER_LAUNCH"]).encode()
+    command = os.environ["VAP_BROWSER_LAUNCH"]
+    profile = {"Open-CSE8.cmd": "cse8", "Open-VAP.cmd": "wsl"}.get(command)
+    control = (
+        f'<a style="color:#73e6ce" href="http://localhost:18990/?target={profile}">使用固定口令连接 →</a><br>若控制台未启动，'
+        if profile
+        else ""
+    )
+    content = (
+        PAGE.replace("__COMMAND__", command).replace("__CONTROL__", control).encode()
+    )
     handler.send_response(HTTPStatus.OK)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
     handler.send_header("Cache-Control", "no-store")

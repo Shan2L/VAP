@@ -1,0 +1,65 @@
+import json
+import os
+import threading
+import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from windows import control
+
+
+class WindowsControlTests(unittest.TestCase):
+    def setUp(self):
+        local = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=local))
+        self.enterContext(patch.object(control, "FAILURES", []))
+        self.launch = self.enterContext(
+            patch.object(control, "launch", return_value="stub")
+        )
+        self.server = self.enterContext(
+            ThreadingHTTPServer(("127.0.0.1", 0), control.Control)
+        )
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        control.configure("test-only-password")
+
+    def post(self, password="test-only-password", target="cse8", **override):
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        try:
+            headers = {
+                "Host": control.HOST,
+                "Origin": "http://" + control.HOST,
+                "Content-Type": "application/json",
+                "X-Vap-Control": control.NONCE,
+                **override,
+            }
+            conn.request(
+                "POST",
+                "/connect",
+                json.dumps(dict(password=password, target=target)),
+                headers,
+            )
+            res = conn.getresponse()
+            res.read()
+            return res.status
+        finally:
+            conn.close()
+
+    def test_launch_only_after_local_auth(self):
+        self.assertNotIn("test-only-password", control.verifier_path().read_text())
+        self.assertEqual(self.post(Origin="http://other"), 403)
+        self.assertEqual(self.post(Host="other"), 403)
+        self.assertEqual(self.post(**{"X-Vap-Control": "bad"}), 403)
+        self.assertEqual(self.post(target="some-other-host"), 400)
+        self.assertEqual(self.post("incorrect"), 401)
+        self.launch.assert_not_called()
+        self.assertEqual(self.post(), 200)
+        self.launch.assert_called_once_with("cse8")
+
+    def test_throttle(self):
+        for _ in range(5):
+            self.assertEqual(self.post("invalid"), 401)
+        self.assertEqual(self.post(), 429)
+        self.launch.assert_not_called()

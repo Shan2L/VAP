@@ -793,7 +793,12 @@ async function main() {
         ? c.distributed_cfg.worker_nodes || []
         : []),
     ];
-  const target = (c = cfg) => str(nodes(c)),
+  const target = (c = cfg) =>
+      str([
+        nodes(c),
+        !!c.distributed_cfg?.enable,
+        c.distributed_cfg?.enable ? c.distributed_cfg.sshkey_path : null,
+      ]),
     root = (c = cfg) => c.model_cfg.model_path || "",
     identity = (c = cfg) => str([nodes(c), root(c)]);
   const ready = () => !!conn && conn === target(),
@@ -1060,6 +1065,54 @@ async function main() {
       mount.target = path;
     }
   }
+  // Slots only exist in the renderer. No placeholder goes to SSH or the run config.
+  function graphNodes() {
+    const actual = nodes();
+    return cfg.distributed_cfg?.enable && actual.length === 1
+      ? [host(), null, null]
+      : actual;
+  }
+  function setMode(enabled) {
+    if (probing || running || !!cfg.distributed_cfg?.enable === enabled) return;
+    const next = clone(cfg);
+    next.distributed_cfg = {
+      ray_port: 6379,
+      worker_nodes: [],
+      ...next.distributed_cfg,
+      enable: enabled,
+    };
+    if (!enabled && next.clock_probe_cfg) next.clock_probe_cfg.enabled = false;
+    view = "map";
+    commit(next);
+  }
+  $("oneHost").onclick = () => setMode(false);
+  $("manyHosts").onclick = () => setMode(true);
+  function addServer() {
+    if (probing || running) return;
+    modal(
+      "添加工作节点",
+      "<p>从 " +
+        safe(live.head) +
+        ' 通过 SSH 访问节点。可输入多台主机，每行一个主机名、IP 或 SSH 别名。</p><textarea id="workerInput" aria-label="工作节点地址" placeholder="worker-01&#10;worker-02" spellcheck="false"></textarea><small>添加后在拓扑中点击「预连接集群」检测设备与权重。</small>',
+      () => {
+        const added = $("workerInput")
+          .value.trim()
+          .split(/[\s,，]+/);
+        if (!added.every((h) => /^[a-z0-9_][a-z0-9_.-]{0,252}$/i.test(h)))
+          throw Error("请填写有效的工作节点地址");
+        const all = [...nodes(), ...added];
+        if (new Set(all.map((h) => h.toLowerCase())).size !== all.length)
+          throw Error("节点不能重复，也不能与主节点相同");
+        if (all.length > 32) throw Error("最多支持 32 台节点");
+        const next = clone(cfg);
+        next.distributed_cfg.worker_nodes = all.slice(1);
+        commit(next);
+      },
+      "添加到拓扑",
+    );
+    $("workerInput").focus();
+  }
+  $("addServer").onclick = addServer;
   $("host").oninput = () => {
     forget();
     draw(false);
@@ -1215,7 +1268,10 @@ async function main() {
     $("runTitle").textContent =
       ok && m ? runName() || "按时间命名" : "配置推理服务与性能采集";
     $("nodes").innerHTML =
-      (multi ? "管理节点" : "多机设置") + " " + icon("right");
+      (cfg.distributed_cfg?.enable ? "管理节点" : "SSH 与 Ray 设置") +
+      " " +
+      icon("right");
+    $("connect").title = "只读检测当前 Linux 主机的设备与权重目录";
     $("hostInfo").textContent = "";
     $("connect").disabled = probing;
     $("connect").textContent = probing
@@ -1244,9 +1300,9 @@ async function main() {
       ? "读取 GPU 状态…"
       : hostError
         ? "连接未完成"
-        : "等待连接主机";
+        : "等待预连接";
     $("idleText").textContent =
-      hostError || "预连接后读取各节点的显存占用和权重目录。";
+      hostError || "点击「预连接并检测」读取本机 GPU 和权重目录。";
     $("idleText").className = hostError ? "bad" : "";
     if (ok) {
       renderCards(selected);
@@ -1684,7 +1740,7 @@ async function main() {
             text("VAP 的 SSH 密钥路径 · 可选", "key", d.sshkey_path),
           ) +
           list("workers", "Worker 节点") +
-          "<p>运行时 VAP 从主节点访问 Worker。预连接使用本机 SSH 配置，只需填写别名，无需粘贴密钥。</p>";
+          "<p>预连接和运行均从 Linux 主节点访问 Worker。请填写主节点上的 SSH 别名或地址。</p>";
         wire(
           "workers",
           (d.worker_nodes || []).map((x) => [x]),
@@ -2118,7 +2174,7 @@ async function main() {
     ink.lineJoin = "round";
     ink.lineCap = "round";
     ink.clearRect(0, 0, w, h);
-    const ns = nodes(),
+    const ns = graphNodes(),
       n = ns.length,
       liftLabels = (running || rates.length) && n >= 3,
       raise = liftLabels ? 56 : 0,
@@ -2187,7 +2243,7 @@ async function main() {
       line([p1, p2], "#030813", 7);
       line([p1, p2], c + "40", 5);
       line([p1, p2], c, 1.45);
-      if (!bad) {
+      if (!bad && ns[i] && ns[j]) {
         for (let d = 0; d < 2; d++) {
           const f =
             (t * (probing ? 0.62 : 0.31) + 0.22 * i + 0.16 * j + d * 0.54) % 1;
@@ -2207,6 +2263,11 @@ async function main() {
       .map(([x, z], i) => ({ x, z, i, order: z * C - x * S }))
       .sort((a, b) => a.order - b.order)
       .forEach(({ x, z, i, order }) => {
+        ink.globalAlpha = ns[i]
+          ? 1
+          : i === hover || i === focusAt
+            ? 0.82
+            : 0.48;
         const on = i === hover || i === focusAt,
           light = lightOf(i),
           bad = stateOf(i) === "failed";
@@ -2391,6 +2452,7 @@ async function main() {
           bad ? "#ff7584" : "#c9dcff",
         );
         poly([P(-0.12, H, -0.24), P(0.12, H, -0.24), P(0, H, -0.046)], light);
+        ink.globalAlpha = 1;
         const el = $("picks").children[i];
         if (!el) return;
         const high =
@@ -2408,7 +2470,7 @@ async function main() {
       });
   }
   function renderGraph() {
-    const ns = nodes(),
+    const ns = graphNodes(),
       n = ns.length;
     const columns = n <= 4 ? 3 : Math.ceil(Math.sqrt(n * 1.5)),
       rows = n <= 4 ? 2 : Math.ceil(n / columns);
@@ -2462,6 +2524,12 @@ async function main() {
               : state === "seeking"
                 ? "连接中…"
                 : "待连接";
+        if (!h) {
+          b.dataset.state = "slot";
+          b.title = "添加工作节点";
+          b.innerHTML = "<b>＋ 添加节点</b><span>W" + i + " · 待配置</span>";
+          return;
+        }
         b.dataset.state = state;
         b.title = h + " · " + (r?.error || label) + " · 点击配置";
         b.innerHTML =
@@ -2502,8 +2570,11 @@ async function main() {
       };
   stage.onclick = (e) => {
     const b = e.target.closest("[data-server]");
-    if (b && (!dragged || e.detail === 0))
-      showView("detail", nodes()[+b.dataset.server]);
+    if (b && (!dragged || e.detail === 0)) {
+      const selected = nodes()[+b.dataset.server];
+      if (selected) showView("detail", selected);
+      else addServer();
+    }
   };
   $("resetCam").onclick = () => {
     yaw = 0;
@@ -2674,11 +2745,14 @@ async function main() {
     if ($("inventory").parentNode !== $("shared"))
       $("shared").append($("inventory"));
     if (!ready() && ["speed", "shared"].includes(view)) view = "map";
-    $("connect").disabled = probing || running;
+    $("connect").disabled = probing || running || list.length < 2;
     $("connect").innerHTML =
       icon(probing || ready() ? "rotate" : "connect") +
       (probing ? "预连接中…" : ready() ? "重新检测" : "预连接集群");
-    $("connect").title = "通过 SSH 检查所有节点";
+    $("connect").title =
+      list.length < 2
+        ? "请先添加工作节点"
+        : "主节点本地检测，通过 SSH 检测所有工作节点";
     $("connState").textContent = probing
       ? "连接中 " + done + "/" + list.length
       : failed.length
@@ -2688,6 +2762,13 @@ async function main() {
           : "等待连接";
     $("connState").className =
       "ml " + (failed.length ? "red" : ready() ? "mint" : "");
+    if (list.length === 1) {
+      $("connState").textContent = "待添加节点";
+      $("prepare").disabled = true;
+    }
+    $("addServer").hidden = view !== "map";
+    $("addServer").disabled = probing || running;
+    $("saveProject").disabled = list.length < 2;
     $("netTitle").textContent = {
       map: "集群拓扑",
       detail: "节点配置",
@@ -2695,7 +2776,7 @@ async function main() {
       speed: "互联测速",
     }[view];
     $("netSummary").textContent =
-      view === "map" ? list.length + " 台 · " + "逻辑互联" : "";
+      view === "map" && list.length > 1 ? list.length + " 台 · 逻辑互联" : "";
     $("netViewport").hidden = view !== "map";
     $("netHint").textContent =
       hostError && !failed.length
@@ -2705,7 +2786,9 @@ async function main() {
           : view === "map"
             ? rates.length
               ? "TCP 采样" + " · 箭头指向接收端，点击数值看详情"
-              : "连线表示逻辑关系，流光为示意"
+              : list.length === 1
+                ? "点击虚线节点添加 Worker，再预连接集群"
+                : "连线表示逻辑关系，流光为示意"
             : view === "detail"
               ? "独立字段会保存到集群方案"
               : "";
@@ -2900,7 +2983,10 @@ async function main() {
   function renderCluster() {
     syncWorkspace();
     const all = nodes(),
-      multi = all.length > 1;
+      multi = !!cfg.distributed_cfg?.enable;
+    $("manyHosts").setAttribute("aria-pressed", multi);
+    $("oneHost").setAttribute("aria-pressed", !multi);
+    $("oneHost").disabled = $("manyHosts").disabled = probing || running;
     $("cluster").hidden = !multi;
 
     $("prepare").title = "";
@@ -3123,7 +3209,6 @@ async function main() {
   };
   draw();
   poll(generation);
-  if (!cfg.distributed_cfg?.enable) connect();
 }
 main().catch((e) => {
   $("mode").textContent = "加载失败";
