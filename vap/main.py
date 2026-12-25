@@ -5,10 +5,13 @@ import os
 import re
 import shutil
 import signal
+import threading
 import uuid
 from datetime import datetime
 
 from vap.pipelines.torch_profiling_pipeline import TorchProfilingPipeline
+from vap.remote import ssh
+from vap.remote.pipeline import RemotePipeline, RunFailed
 
 from .config import VAPConfig, expand_run_name
 from .runtime_paths import ASSET_DIR, VAP_LOGS_DIR, ensure_vap_home
@@ -18,7 +21,7 @@ logger = logging.getLogger("VAP")
 
 
 def load_config(config_path: str):
-    with open(config_path, "r") as f:
+    with open(config_path, "r", encoding="utf-8") as f:
         config_json = json.load(f)
     config = VAPConfig.model_validate(config_json)
     warnings = validate_config_or_raise(config)
@@ -116,6 +119,10 @@ def run(args, log_dir: str):
     config = load_config(run_config_copy)
     run_logger.info("VAP started")
 
+    if config.host:
+        run_remote(config, log_path, date_str)
+        return
+
     pipeline = TorchProfilingPipeline(
         config,
         log_path,
@@ -153,8 +160,46 @@ def run(args, log_dir: str):
         signal.signal(signal.SIGTERM, previous_sigterm)
 
 
+def run_remote(config: VAPConfig, run_dir: str, run_id: str) -> None:
+    try:
+        RemotePipeline(config, run_dir, run_id).run_pipeline()
+    except RunFailed as e:
+        logger.error("实验失败：%s", e)
+        with open(os.path.join(run_dir, "failure.txt"), "w", encoding="utf-8") as f:
+            f.write(str(e))
+        raise SystemExit(1) from None
+
+
+def resume(run_dir: str) -> None:
+    """Follow a remote run again after the controller was restarted."""
+    setup_logging(run_dir, debug=os.getenv("VAP_DEBUG") == "1")
+    config = load_config(os.path.join(run_dir, "config.json"))
+    run_remote(config, run_dir, "")
+
+
+def _end_with_parent() -> None:
+    # The server holds the other end of stdin; it closes however the server ends.
+    # A line on it is a password that was entered again during the run.
+    while True:
+        ssh.passwords.update(_read_passwords())
+
+
+def _read_passwords() -> dict[str, str]:
+    # A buffered read would hold a lock that breaks a normal exit.
+    line = b""
+    while not line.endswith(b"\n"):
+        byte = os.read(0, 1)
+        if not byte:
+            os._exit(75)
+        line += byte
+    return json.loads(line)
+
+
 def main(argv: list[str] | None = None) -> None:
     ensure_vap_home()
+    if os.getenv("VAP_FOLLOW_PARENT") == "1":
+        ssh.passwords.update(_read_passwords())
+        threading.Thread(target=_end_with_parent, daemon=True).start()
     argparser = argparse.ArgumentParser()
     subparsers = argparser.add_subparsers(dest="command")
     run_parser = subparsers.add_parser("run", help="Run VAP")
@@ -164,12 +209,16 @@ def main(argv: list[str] | None = None) -> None:
     )
     run_parser.add_argument("--visualization-host", default="127.0.0.1")
     run_parser.add_argument("--web-run-name", help=argparse.SUPPRESS)
+    resume_parser = subparsers.add_parser("resume", help="Follow a remote run")
+    resume_parser.add_argument("run_dir")
     args = argparser.parse_args(argv)
 
     log_dir = str(VAP_LOGS_DIR)
 
     if args.command == "run":
         run(args, log_dir)
+    elif args.command == "resume":
+        resume(args.run_dir)
     elif args.command == "clean":
         clean(log_dir)
     else:

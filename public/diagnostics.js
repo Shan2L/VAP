@@ -528,28 +528,10 @@ const signals = (() => {
         "</b></div>";
       const ctx = ev.gapContext;
       const context = ctx
-        ? ctx.ideal == null
-          ? "未找到可比的理想参考。以下为本次调用的实测线索。"
-          : ctx.rule +
-            " · " +
-            ctx.base +
-            " → " +
-            data.run +
-            " · 参考 " +
-            time(ctx.ideal) +
-            "，R" +
-            ev.rank +
-            " 实测 " +
-            time(ctx.actual) +
-            "，偏差 " +
-            sign(ctx.actual - ctx.ideal) +
-            " μs。" +
-            (rows.every((m) => m.duration_us > ctx.ideal)
-              ? "各匹配 Rank 均高于参考，优先核查切分形状、算子实现与参考假设。"
-              : ctx.spread > 0
-                ? "各 Rank 表现不一致，优先核对负载分配、启动形状与跨流重叠。"
-                : "实测未超过参考。") +
-            (ctx.slack > 0 ? " 此路径有余量，局部优化可能被其他工作覆盖。" : "")
+        ? (ctx.spread > 0
+            ? "各 Rank 表现不一致，优先核对负载分配、启动形状与跨流重叠。"
+            : "各 Rank 耗时一致。") +
+          (ctx.slack > 0 ? "此路径有余量，局部优化可能被其他工作覆盖。" : "")
         : "";
       box.innerHTML =
         (context ? '<p class="kgContext">' + esc(context) + "</p>" : "") +
@@ -648,7 +630,7 @@ const signals = (() => {
         "</div><div><strong>下一步</strong>" +
         esc(data.next_tests.join(" ")) +
         "</div></div>" +
-        '<div class="row"><button class="ml" data-open>打开原始事件 ↗</button><button data-attach>＋ 加入对话</button></div>';
+        '<div class="row"><button class="ml" data-open>打开原始事件 ↗</button><button data-attach>✧ 问 Agent</button></div>';
       const compare = box.querySelector("[data-compare]");
       if (compare)
         compare.onclick = async () => {
@@ -783,15 +765,14 @@ const signals = (() => {
                 JSON.stringify(m.geometry),
             ]);
         }
-        addRef({
+        const found = {
           ...ev,
           title: "Kernel 调查 · " + collective + (peer ? " · A/B" : ""),
           rows: evidence,
           body: data.observation + data.limits + data.next_tests.join(" "),
-        });
+        };
         dialog.close();
-        setChat(true);
-        $("ask").focus();
+        askAgent(found);
       };
     }
     draw();
@@ -910,7 +891,7 @@ const signals = (() => {
                   : "") +
                 '<button class="ml quiet" data-cite="' +
                 i +
-                '">＋ 引用</button></div>' +
+                '">✧ 问 Agent</button></div>' +
                 (row.kind === "predecessor"
                   ? '<button data-investigate="' +
                     i +
@@ -1008,9 +989,7 @@ const signals = (() => {
             related != null ? "related" : "source",
           );
           if (cite != null) {
-            addRef(ev);
-            setChat(true);
-            $("ask").focus();
+            askAgent(ev);
             return;
           }
           eventBrowser.open(ev);

@@ -2,9 +2,14 @@
 
 <div class="vap-lead" markdown>
 
-This page is a visual map of the VAP interface: where to look, what changes
-during a run, and which controls belong to configuration, execution, or
-analysis. Configuration-field semantics remain in the
+This page maps the VAP Web UI across its core workspaces: **环境配置** (`/` /
+`launch.html` for host connection, hardware testing, and single runs),
+**Trace 分析** (`workspace.html` for single-run breakdown and A/B trace
+comparison), **并行配置推荐** (`recommend.html` & `batch.html` for batch
+Collections, parallel layout planning, SLO choice maps, and hardware-limit
+explanations), and the docked/full **Console & Agent** views (`index.html`).
+Header language switching (**English / 中文**) updates every page live without
+reloading. Configuration-field semantics remain in the
 [User Guide](https://shan2l.github.io/VAP/user-guide/).
 
 </div>

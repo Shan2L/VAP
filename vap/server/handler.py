@@ -13,7 +13,19 @@ from urllib.parse import parse_qs, urlparse
 from vap.agent.analysis import resolve_latest_trace
 from vap.agent.tools import get_agent_runtime, get_agent_status_payload
 from vap.config import VAPConfig
-from vap.server import browser_launch, fabric, library, settings, trace_import
+from vap.postprocess.phases import read_coverage
+from vap.server import (
+    batch,
+    explain,
+    fabric,
+    library,
+    login,
+    machine_test,
+    machines,
+    recommend,
+    settings,
+    trace_import,
+)
 from vap.server.analysis import (
     ATTRIBUTION_FILE_TYPES,
     attribution_file,
@@ -39,7 +51,7 @@ from vap.server.checks import (
     check_config_resources,
     check_config_worker_docker_resources,
 )
-from vap.server.events import query_events
+from vap.server.events import query_events, trace_file
 from vap.server.investigation import investigate_kernel
 from vap.server.state import get_run_state_snapshot, start_vap_run, stop_vap_run
 from vap.validation import validate_config_payload
@@ -102,7 +114,8 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         if getattr(self, "_issue_auth_cookie", False):
             self.send_header(
                 "Set-Cookie",
-                f"{settings.SERVER_COOKIE_NAME}={settings.SERVER_AUTH_TOKEN}; Path=/; HttpOnly; SameSite=Strict",
+                f"{settings.SERVER_COOKIE_NAME}={settings.SERVER_AUTH_TOKEN}; Path=/; HttpOnly; SameSite=Strict"
+                + ("; Secure" if settings.SERVER_TLS else ""),
             )
 
     def do_GET(self) -> None:
@@ -110,12 +123,16 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         if parsed.path == "/favicon.svg":
             self.serve_static("favicon.svg")
             return
+        # The sign-in page needs its texts; these two files hold nothing else.
+        if parsed.path in ("/public/language.js", "/public/english.js"):
+            self.serve_static(parsed.path.removeprefix("/public/"))
+            return
         if (
-            parsed.path in ("/", "/open", "/public/workspace.html")
-            and browser_launch.local(self)
-            and (parsed.path == "/open" or not self.is_authenticated(parsed))
+            login.enabled()
+            and (parsed.path == "/" or parsed.path.endswith(".html"))
+            and not self.is_authenticated(parsed)
         ):
-            browser_launch.page(self)
+            self.serve_static("login.html")
             return
         if not self.require_authorized(parsed):
             return
@@ -142,6 +159,9 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/profile/trace":
             self.handle_profile_trace(parsed.query)
+            return
+        if parsed.path == "/api/analysis/trace":
+            self.handle_analysis_trace(parsed.query)
             return
         if parsed.path == "/api/agent/status":
             self.handle_agent_status()
@@ -185,8 +205,8 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path in ("/api/launch/new", "/api/launch/exchange"):
-            browser_launch.post(self, parsed)
+        if parsed.path == "/api/login":
+            login.post(self)
             return
         if parsed.path == "/api/library/import":
             if not self.require_authorized(parsed, require_same_origin=True):
@@ -222,7 +242,32 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             "/api/fabric/link": lambda: self.send_json(
                 fabric.sample(self.read_json_body())
             ),
-            "/api/library/scaling": self.handle_scaling,
+            "/api/batch": lambda: self.send_json(batch.answer(self.read_json_body())),
+            "/api/machine/test": lambda: self.send_json(
+                machine_test.start(self.read_json_body())
+            ),
+            "/api/machine/overview": lambda: self.send_json(
+                machine_test.overview(self.read_json_body())
+            ),
+            "/api/machine/sign-in": lambda: self.send_json(
+                machines.sign_in(
+                    self.read_json_body(),
+                    settings.SERVER_TLS
+                    or self.client_address[0] in {"127.0.0.1", "::1"},
+                )
+            ),
+            "/api/machine/forget": lambda: self.send_json(
+                machines.forget(self.read_json_body())
+            ),
+            "/api/explain": lambda: self.send_json(
+                explain.answer(self.read_json_body())
+            ),
+            "/api/recommend": lambda: self.send_json(
+                recommend.answer(self.read_json_body())
+            ),
+            "/api/machine/status": lambda: self.send_json(
+                machine_test.status(self.read_json_body())
+            ),
             "/api/validate": self.handle_validate,
             "/api/temp-config": self.handle_save_temp_config,
             "/api/check-ports": self.handle_check_ports,
@@ -368,9 +413,17 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
         )
 
     def handle_run_status(self) -> None:
+        snapshot = get_run_state_snapshot()
+        if snapshot.get("run_dir"):
+            folder = Path(snapshot["run_dir"]).resolve()
+            if folder.is_relative_to(settings.LOGS_DIR.resolve()):
+                snapshot["phase_coverage"] = read_coverage(folder)
+                failure = folder / "failure.txt"
+                if not snapshot["running"] and failure.is_file():
+                    snapshot["failure"] = failure.read_text(encoding="utf-8")
         self.send_json(
             {
-                **get_run_state_snapshot(),
+                **snapshot,
                 "logs": {
                     name: read_current_log_file(
                         name,
@@ -418,6 +471,19 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             trace_path,
             content_type,
             f'inline; filename="{trace_path.name}"',
+        )
+
+    def handle_analysis_trace(self, query: str) -> None:
+        args: dict[str, Any] = {k: v[0] for k, v in parse_qs(query).items()}
+        try:
+            if "file_index" in args:
+                args["file_index"] = int(args["file_index"])
+            path = trace_file(args)
+        except (ValueError, RuntimeError) as exc:
+            self.send_json({"message": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.send_file(
+            path, "application/gzip" if path.suffix == ".gz" else "application/json"
         )
 
     def handle_tensorboard_proxy(self, parsed: Any) -> None:
@@ -540,9 +606,6 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             events.close()
         except Exception as exc:
             send({"type": "error", "message": str(exc)})
-
-    def handle_scaling(self) -> None:
-        self.send_json(library.scaling(self.read_json_body()))
 
     def handle_analysis_layers(self) -> None:
         self.send_json(library.layers(self.read_json_body()))
@@ -701,12 +764,14 @@ class VAPConfigHandler(BaseHTTPRequestHandler):
             content_type = "application/javascript; charset=utf-8"
         elif static_path.suffix == ".svg":
             content_type = "image/svg+xml"
+        elif static_path.suffix == ".png":
+            content_type = "image/png"
 
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         # The session token can appear in the page URL; keep it out of Referer headers.
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_auth_cookie_if_needed()

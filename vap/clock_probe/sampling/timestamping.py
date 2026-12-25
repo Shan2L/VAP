@@ -15,7 +15,9 @@ MSG_ERRQUEUE = getattr(socket, "MSG_ERRQUEUE", 0x2000)
 
 # struct scm_timestamping contains three native struct timespec values.
 TIMESTAMP_STRUCT = struct.Struct("@llllll")
-ANCILLARY_BUFFER_SIZE = socket.CMSG_SPACE(TIMESTAMP_STRUCT.size)
+ANCILLARY_BUFFER_SIZE = (
+    socket.CMSG_SPACE(TIMESTAMP_STRUCT.size) if hasattr(socket, "CMSG_SPACE") else 0
+)
 
 
 def extract_timestamp_ns(

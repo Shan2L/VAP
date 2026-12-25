@@ -4,12 +4,13 @@
 
 ![VAP — vLLM profiling control plane](assets/vap-banner.svg){ .vap-banner }
 
-<p class="vap-kicker">vLLM profiling control plane</p>
+<p class="vap-kicker">Hardware-grounded vLLM parallel selection &amp; profiling control plane</p>
 
-## From model deployment to performance evidence
+## From hardware truth to parallel layout decisions and trace evidence
 
-Configure, validate, benchmark, profile, and inspect a trusted vLLM workload
-without stitching together a different script for every stage.
+Connect to a ROCm GPU server over SSH, verify GPU and link health, sweep valid
+TP/PP/DP/EP layouts in a Collection, pick the highest-goodput configuration for
+your TTFT/TPOT SLOs, and drill into per-layer and per-kernel trace evidence.
 
 [Open the User Guide](user-guide.md){ .md-button .md-button--primary }
 [Web UI Reference](ui.md){ .md-button }
@@ -22,19 +23,21 @@ without stitching together a different script for every stage.
 
 -   **What is VAP?**
 
-    A lightweight control plane for deploying vLLM, running repeatable
-    benchmarks, collecting Torch Profiler traces, and opening the results in
-    TensorBoard or Perfetto.
+    A control plane for measuring ROCm GPU hardware health, running clean
+    profiler-off benchmarks and Torch Profiler captures, recommending optimal
+    single-node parallel layouts, and attributing trace bottlenecks.
 
 -   **Why use it?**
 
-    It replaces a fragile sequence of Docker, vLLM, benchmark, profiler, log,
-    and visualization commands with one validated workflow and one run record.
+    It replaces ad-hoc SSH/Docker scripts and paper-spec guesses with autonomous
+    remote execution, image-verified CLI options, measured SLO choice maps, and
+    hardware-limit gap breakdowns.
 
 -   **How do I use it?**
 
-    Install VAP, open the token-protected Web UI, configure a trusted model and
-    image, validate the environment, then run and inspect the generated evidence.
+    Start VAP on Linux or Windows, connect to a target GPU host, run a hardware
+    test or single/batch Collection, and inspect recommendations and traces in
+    one authenticated workspace.
 
 </div>
 

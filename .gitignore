@@ -6,9 +6,12 @@ tmp
 trace_processor
 bin
 __pycache__
+*.pyc
 
 .perfetto-cache
 *egg-info
+dist
+build
 
 site
 

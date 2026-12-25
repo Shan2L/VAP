@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/public/language.js"></script>
+<title>VAP · 登录</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0,#193555,transparent 70%),#080f1a;color:#eff6ff;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}header{display:flex;align-items:center;gap:10px;height:55px;padding:0 3.5vw;border-bottom:1px solid #29415b;background:#09121e}strong{font-size:20px;letter-spacing:-1px}header .language{width:auto;height:30px;margin:0 0 0 auto;padding:0 10px;background:none;border-color:#344355;color:#bdcce1;font-size:12px;font-weight:500}header span{border-left:1px solid #344355;padding-left:18px;margin-left:10px;color:#bdcce1}main{display:grid;place-items:center;min-height:calc(100dvh - 55px);padding:22px}form{width:min(100%,485px);padding:30px 32px;background:linear-gradient(140deg,#14253a,#0b1422);border:1px solid #324963;border-radius:18px;box-shadow:0 25px 80px #03070f66,inset 0 1px #ffffff0e}h1{margin:0;font-size:23px;font-weight:600}p{margin:5px 0 20px;color:#a6b9d1;font-size:13px}input,button{display:block;width:100%;padding:0 13px;border-radius:8px;background:#0b1421;border:1px solid #364e68;color:inherit;font:inherit;height:43px;outline-offset:3px;outline-color:#7ee3cc}label{display:grid;gap:6px;margin:16px 0;color:#c5d4e9;font-size:13px}button{margin-top:24px;background:#6be1c8;color:#092a2b;cursor:pointer;font-weight:650;border-color:#87edd8}button:disabled{opacity:.7;cursor:progress}#note{font-size:12px;color:#a6b9d1;text-align:center;margin-top:14px;min-height:20px}#note.error{color:#ff99a2}@media(max-width:450px){form{padding:20px}}
+</style>
+<header><svg width="28" viewBox="0 0 36 28"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg><strong>VAP</strong><span>控制台</span></header>
+<main><form id="login">
+<h1>登录</h1><p>运行实验的 Linux 机器在登录后的启动页选择和连接。</p>
+<label>口令<input type="password" id="password" required maxlength="256" autocomplete="current-password" placeholder="输入工作区口令"></label>
+<button id="connect" type="submit">登录</button><div id="note" role="status">口令由这台控制机校验</div></form></main>
+<script>
+const $=id=>document.getElementById(id),password=$("password"),note=$("note")
+// Arriving from another site omits the Strict cookie; a request from here has it.
+fetch("/api/fabric",{cache:"no-store"}).then(res=>{if(res.ok)location.reload()}).catch(()=>{})
+password.focus()
+$("login").onsubmit=async e=>{
+ e.preventDefault()
+ const button=$("connect")
+ if(button.disabled)return
+ const body=JSON.stringify({password:password.value})
+ password.value=""
+ password.disabled=button.disabled=true
+ button.textContent="正在登录…"
+ note.className=""
+ note.textContent="正在验证口令…"
+ try{
+ const res=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body})
+ if(!res.ok)throw Error(({401:"口令不正确，请重新输入",429:"尝试次数过多，请一分钟后再试"})[res.status]||"登录失败，请刷新页面后重试")
+ location.reload()
+ }catch(err){
+ password.disabled=button.disabled=false
+ button.textContent="登录"
+ note.textContent=err.message
+ note.className="error"
+ password.focus()
+ }
+}
+</script></html>

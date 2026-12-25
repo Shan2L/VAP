@@ -2,7 +2,7 @@
   <img src="assets/vap-banner.svg" alt="VAP - vLLM Profiling Control Plane" width="100%" />
 </p>
 
-VAP is a lightweight tool for deploying a vLLM service, running benchmark workloads, collecting profiler output, and viewing run logs through a simple web UI.
+VAP is a hardware-grounded control plane for vLLM parallel layout selection, repeatable benchmarking, and PyTorch trace attribution on AMD ROCm GPUs. A controller on Linux or Windows can drive target Linux GPU hosts over SSH and Docker without installing agents on the target machine: measure real GPU/memory/link capabilities, run profiler-off timed benchmarks alongside clean profiler passes, map the best TP/PP/DP/EP configuration across latency SLOs, and explain how far each run sits from measured hardware limits.
 
 For day-to-day operation, see the [User Guide](USER_GUIDE.md). For every
 frontend panel and button, see the [Web UI Reference](UI_GUIDE.md). For the
@@ -13,13 +13,16 @@ guide, deployment topology, operating procedures, and architecture report, see
 
 The project includes:
 
-- `vap/cli.py`: `vap start/run/clean/uninstall` entry point.
-- `vap/server/`: local HTTP control service, Web UI, authentication, and run status.
-- `vap/main.py`: vLLM deployment, benchmark, Torch Profiler, TensorBoard, and Perfetto.
-- `vap/agent/`: optional LLM agent and approval tools.
-- `public/index.html`: browser UI for editing configs, validating resources, starting/stopping runs, viewing logs, and downloading trace archives.
-- `frontend/` contains the [experiment library and build instructions](frontend/README.md). The Linux package includes the compiled browser assets.
-- `example-config.json`: example configuration template.
+- `vap/cli.py`: `vap start/password/run/clean/probe/attribute/scaling/uninstall` entry point.
+- `vap/server/`: local HTTP control service, Web UI routes, batch Collections, SLO recommendation, and hardware-limit explanation.
+- `vap/remote/`: zero-install SSH execution, autonomous in-container driver (`driver.py`), image option rehearsal, and standalone hardware probe (`machine.py`).
+- `vap/main.py` & `vap/pipelines/`: local and remote vLLM deployment, profiler-off benchmark, Torch Profiler capture, TensorBoard, and Perfetto.
+- `vap/analysis/`: multi-rank trace attribution, collective diagnostics, Goodput/SLO choice map, and measured hardware-limit gap decomposition.
+- `vap/agent/`: optional LLM agent, workbench tools, and explicit approval gates.
+- `public/`: browser workspaces — `launch.html` (`/` environment setup & hardware check), `workspace.html` (single-run & A/B trace analysis), `recommend.html` & `batch.html` (Collections, parallel planner, SLO choice map & frontier), and `index.html` (console & full Agent view).
+- `frontend/`: [3D machine view and i18n/UI test suite](frontend/README.md). Prebuilt browser assets ship with the package.
+- `windows/`: [Windows controller scripts](windows/README.md) (`Open-VAP.cmd`, `Start-VAP.ps1`).
+- `example-config.json`: single-node default configuration template.
 
 ## Setup
 
@@ -63,10 +66,14 @@ Make sure Docker is available and the configured image, model path, devices, and
 
 The installer prints this command summary when it finishes:
 
-- `vap start [--host HOST] [--port PORT]` starts the Web UI and local control server. The default host is `0.0.0.0`.
+- `vap start [--host HOST] [--port PORT] [--tls-cert PEM] [--tls-key PEM]` starts the Web UI and local control server. The default host is `0.0.0.0`.
+- `vap password` sets or updates the Web UI sign-in password.
 - `vap run [--config FILE] [--visualization-host HOST]` runs deployment, benchmark, profiling, and visualization directly from the CLI.
+- `vap probe` measures compute, memory, disk, and interconnect speeds on a target machine.
+- `vap attribute` runs offline per-layer compute vs. RCCL trace attribution.
+- `vap scaling` analyzes offline tensor-parallel sweeps and joint latency goals.
 - `vap clean [--logs-dir DIR]` removes generated logs from VAP's managed logs directory.
-- `vap uninstall [--purge] [--remove-source] [--yes]` removes the managed installation. Config and logs are preserved unless `--purge` is used.
+- `vap uninstall [--purge] [--remove-source] [--yes]` removes the managed Linux installation. Config and logs are preserved unless `--purge` is used.
 - `vap --help` lists commands. Run `vap <command> --help` for command-specific options.
 
 ## Uninstall
@@ -154,6 +161,12 @@ uses the same login and reads the latest 50 runs. Pick two runs with rank
 traces and click Analyze. Set the decoder layer count when model metadata is
 unavailable. Existing attribution caches before schema 14 are recomputed.
 
+- A single run opens on **时间拆解**: GPU time by category, then the kernels,
+  idle gaps or layers behind it. Traces without vLLM step markers are averaged
+  over the whole capture and have no layer view. Kernel rows add up durations,
+  so concurrent kernels count separately. Categories never overlap.
+- **时间轴** shows every GPU kernel by stream for one rank. Drag on the
+  overview to select a window. The table below sums the kernels inside it.
 - Compare phase times, ranks, layers and kernels. A timing verdict requires
   comparable, unprofiled measurements. The TP reference also requires the same
   measured active sequence count. A phase delta is not a serving speedup.
@@ -176,22 +189,35 @@ unavailable. Existing attribution caches before schema 14 are recomputed.
   version of a rank file. Refresh the comparison after any trace file changes.
 - Select evidence while the chat pane is open and enter a question to prepare
   an Agent draft. The main Agent UI handles submission and approvals.
-- Under Scaling, import the version 1 scaling.json file produced below.
-  The file stays in the browser. Choose **服务目标与收益** to review per-repeat
-  attainment, the smallest passing layout and the highest compliant goodput
-  per GPU. Add `--include-latencies` when generating the report to edit the
-  limits locally. It adds numeric `latency_pairs_s_ms` to each available run,
-  in [TTFT seconds, TPOT milliseconds] order, without request text. Omit this
-  option when sharing aggregate-only reports. The import limit is 32 MiB.
+- **English / 中文** at the right end of the header switches the language of every page
+  without a reload. The code keeps its Chinese texts; `public/english.js` holds the
+  English ones. `npm test` in `frontend/` lists texts without a translation.
+- A **Collection** holds runs of one model on one machine. Create it from
+  **并行配置推荐**, with or without runs, and add more at any time. Recommendations
+  compare runs of one collection only. Its layouts come from three places: all layouts of
+  the chosen GPU counts, all layouts of the machine, or your own TP, PP, DP and EP. VAP
+  leaves out what the attention heads or layers of the model do not allow and marks what
+  the collection already has. Chosen layouts go into the list first; nothing runs before
+  **运行**. Layouts whose
+  weights do not fit are marked and left out. Three failures in a row pause the rest,
+  except those of configurations that do not fit or that vLLM refuses.
+- **并行配置推荐** compares the measured configurations of one collection against
+  editable limits for the first token (TTFT) and every further token (TPOT). The map
+  shows the best measured layout for every pair of limits; drag the point to change them.
+  P50, P90 or P99 sets how many requests must keep both. P99 depends on the few slowest
+  requests, so prefer P90 unless a run has many. Nothing is interpolated. The frontier
+  chart keeps every configuration that no other beats in TTFT, TPOT and goodput together.
+  Click a row to see how far it is from what the hardware
+  allows. The limit takes the work from the model and the requests, and the speed from
+  healthy cards and links of this machine as measured by its hardware test; no kernel
+  time and no forecast is used. The measured parts come from the trace of the row itself.
+  The page needs that trace, a hardware test, and a traced TP run with the same
+  concurrency and settings, which only tells the matrix sizes. Parts without a sound
+  limit, such as the experts, say so.
+  Exchanges of vLLM have no name in a trace. VAP reads from the log how replicas share
+  their experts and names the exchanges only if their number fits the decode steps.
+  `vap/analysis/parallel/exchange.py` lists the known ways; add new ones there.
   Changes apply to the current workload until switching workloads or reloading.
-- **客户收益** requires two explicitly selected timed run IDs in the same
-  workload. Both configurations must pass every round under the same service
-  target. The cost calculation uses only the selected runs' elapsed time, GPU
-  count and qualifying requests. Configuration means, ideal scaling and
-  predictions are excluded. Use avoidable GPU-hour prices, actual billed node hours, or metered
-  whole-system energy. Empty cost inputs mean unknown. The default one million
-  requests is a normalization example. Confirm capacity, billing and the actual
-  deployment baseline before claiming savings. See [the rollout plan](SCALING_PLAN.md).
 
 ### Trace scaling and per-call investigation
 
@@ -200,14 +226,12 @@ single target, select a smaller calibration run (TP1 is valid). This reads
 existing traces via the comparison endpoint. The phase chart uses the existing
 pure-TP compute scaling model. The lower panel operates on one representative
 step, with conditional linear references only for matched GEMM or attention
-calls. Kernel shapes and sharding still need verification. No reference values
-enter the customer savings calculation.
+calls. Kernel shapes and sharding still need verification.
 
 Use **设置固定项** to keep confirmed unsharded calls at the calibration duration.
 Inspect compute by kernel name or communication by collective and occurrence.
 The aggregate only compares covered calls. The optional Ring estimate needs the
-full message size, effective link bandwidth and per-step latency. See
-[Trace migration and reference rules](SCALING_PLAN.md) for the validation plan.
+full message size, effective link bandwidth and per-step latency.
 
 Choose a rank and open **Kernel 性能归因** for file-wide same-name distributions,
 overlap, launch geometry and neighbors. **跨 Rank 对比** also opens this view
@@ -483,7 +507,9 @@ link to `https://ui.perfetto.dev/` for manual import.
 
 With profiling enabled, VAP first measures throughput and latency with the
 profiler off (`vllm_bench.log`) and then captures a trace with a different
-seed (`vllm_bench_profile.log`). Set `profiler_cfg.profile_num_prompts` to
+seed (`vllm_bench_profile.log`). On a machine selected by `host`, the capture
+load ends and vLLM stops as soon as every rank has written its trace. Set
+`profiler_cfg.profile_num_prompts` to
 override `--num-prompts` only for trace capture. Shorter captures can change
 the workload and may miss steady state. The optional `profiler_cfg.two_pass`
 flag, when true, requires profiling to be enabled. Leaving it false preserves
@@ -536,7 +562,7 @@ Configure the subscription key before starting the server:
 ```bash
 export VAP_LLM_SUBSCRIPTION_KEY="..."
 export VAP_LLM_BASE_URL="https://llm-api.amd.com/OpenAI"
-export VAP_LLM_MODEL="gpt-5.6-sol"
+export VAP_LLM_MODEL="gpt-6-luna"
 export VAP_AGENT_MAX_TOOL_ROUNDS=8
 vap start
 ```

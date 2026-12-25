@@ -1,6 +1,4 @@
 "use strict";
-if (location.hash === "#analysis-draft")
-  location.replace("/public/index.html#analysis-draft");
 if (new URLSearchParams(location.search).has("token"))
   history.replaceState(null, "", location.pathname + location.hash);
 const $ = (id) => document.getElementById(id),
@@ -18,6 +16,7 @@ async function api(path, body) {
         },
   );
   const data = await res.json().catch(() => null);
+  if (res.status === 401) location.reload();
   if (!res.ok || data == null)
     throw Error(
       data?.message || data?.error || "请求失败 · HTTP " + res.status,
@@ -25,20 +24,33 @@ async function api(path, body) {
   return data;
 }
 async function main() {
-  const [server, live] = await Promise.all([
-    api("/api/config"),
-    api("/api/fabric"),
-  ]);
-  const initial = server.config;
+  const [server, live] = await Promise.all([api("/api/config"), api("/api/fabric")]);
+  const modes = {
+    manual: ["手动", "沿用原有窗口，预检前启动采集。步数按引擎迭代计，0 步上限表示不限。"],
+    prefill: ["Prefill", "从正式请求开始采集，优先观察首批输入。连续调度时输入也可能出现在 Mixed。"],
+    decode: ["Decode", "从正式请求开始计步，跳过首批输入。请根据输入长度调整跳过步数，保留足够的输出 tokens。"],
+    mixed: ["Mixed", "仅采集轮按下方速率错开发送请求。建议并发、请求数和输出长度均大于 1。是否混合由调度器决定。"],
+    full: ["Full", "采集本轮所有正式请求，不限制步数。长负载可能产生很大的 Trace，建议先减少采集请求数。"],
+  };
+  const modeName = (p) => modes[p.capture_mode || "manual"]?.[0] || "手动";
+  const initial = clone(server.config);
+  const resetCluster =
+    initial.distributed_cfg?.enable || initial.clock_probe_cfg?.enabled;
   initial.container_cfg.devices ??= [];
+  initial.profiler_cfg.enable ??= true;
   initial.distributed_cfg ??= {
     enable: false,
     worker_nodes: [],
     ray_port: 6379,
     sshkey_path: null,
   };
+  // Runs across several machines are frozen; one selected machine runs everything.
+  initial.distributed_cfg.enable = false;
+  initial.host ??= "";
+  Object.defineProperty(live, "head", { get: () => cfg.host || "" });
+  $("manyHosts").hidden = true;
+  $("nodes").hidden = true;
   initial.clock_probe_cfg = {
-    enabled: false,
     apply_clc_on_warning: false,
     mode: "hardware",
     required: false,
@@ -50,6 +62,7 @@ async function main() {
     hardware_phc_device: null,
     hardware_ptp_logs: {},
     ...initial.clock_probe_cfg,
+    enabled: false,
   };
   const safe = (v) =>
     String(v ?? "")
@@ -120,8 +133,7 @@ async function main() {
     pool = [...cfg.container_cfg.devices],
     historyStack = [],
     notice,
-    applyAction,
-    proposal;
+    applyAction;
   const aliases = {
     tp: ["-tp", "--tensor-parallel-size"],
     pp: ["-pp", "--pipeline-parallel-size"],
@@ -203,6 +215,10 @@ async function main() {
     notice = setTimeout(() => ($("toast").hidden = true), 2800);
   }
   function validShape(c) {
+    if (c?.distributed_cfg?.enable || c?.clock_probe_cfg?.enabled)
+      throw Error(
+        "当前启动页仅支持单节点。请关闭 distributed_cfg.enable 和 clock_probe_cfg.enabled 后重试。",
+      );
     if (
       !c ||
       ![
@@ -224,6 +240,8 @@ async function main() {
       )
     )
       throw Error("设备列表应为路径数组。");
+    // Older saved plans omit the switch. Match ProfilerConfig.enable.
+    c.profiler_cfg.enable ??= true;
     if (!Array.isArray(c.distributed_cfg?.worker_nodes ?? []))
       throw Error("worker_nodes 需要数组。");
   }
@@ -257,8 +275,6 @@ async function main() {
     cfg = c;
     const ds = c.container_cfg.devices || [];
     pool = poolReset ? [...new Set(ds)] : [...new Set([...pool, ...ds])];
-    proposal = null;
-    $("changes").replaceChildren();
     invalidate(oldConfig, c);
     if (inline) refreshInline();
     else draw(update);
@@ -316,8 +332,6 @@ async function main() {
       ((!c.distributed_cfg?.enable && n > g.length) || val("tp", c) > g.length)
     )
       invalid.push("并行配置与选中卡数不匹配，当前选择 " + g.length + " 卡");
-    if (!c.distributed_cfg?.enable && g.length > n)
-      tips.push("已选 " + g.length + " 卡，当前只需 " + n + " 卡");
     if (
       !d["--host"] ||
       d["--host"] !== b["--host"] ||
@@ -347,44 +361,14 @@ async function main() {
       )
     )
       invalid.push("采集步数应为非负整数");
+    if (c.profiler_cfg.enable && c.profiler_cfg.capture_mode === "mixed" &&
+        (val("cc", c) < 2 || (c.profiler_cfg.profile_num_prompts || val("prompts", c)) < 2 ||
+        (b["--dataset-name"] === "random" && val("output", c) < 2)))
+      invalid.push("Mixed 需要至少 2 个并发、2 个请求和 2 个输出 tokens");
     if (c.profiler_cfg.two_pass && !c.profiler_cfg.enable)
       invalid.push("two_pass 要求开启采集");
     if (ready()) invalid.push(...constraints(c));
     return { invalid, tips, n, total, max };
-  }
-  function stages(c = cfg) {
-    const b = c.vllm_bench_cfg,
-      p = c.profiler_cfg;
-    let rows = [
-      [
-        "部署 vLLM",
-        "TP " +
-          val("tp", c) +
-          "  ·  PP " +
-          val("pp", c) +
-          "  ·  DP " +
-          val("dp", c) +
-          "　/　" +
-          count(c) +
-          " GPU",
-      ],
-      [
-        "基准计时",
-        "关闭 Profiler · " +
-          b["--num-prompts"] +
-          " 个请求 · 并发 " +
-          b["--max-concurrency"],
-      ],
-    ];
-    if (p.enable)
-      rows.push([
-        "采集 Trace",
-        String(p.profiler) +
-          " · 独立采集 " +
-          (p.profile_num_prompts || val("prompts", c)) +
-          " 个请求",
-      ]);
-    return rows;
   }
   let planTimer = null;
   // Only discovery and parallelism changes can change device eligibility.
@@ -404,7 +388,7 @@ async function main() {
     $("dirty").hidden = str(cfg) === str(initial) && !custom();
     updateActions(check, !!model);
     if (!model || custom()) return;
-    $("runTitle").textContent = runName() || "按时间命名";
+    $("name").title = runName() || "按时间命名";
     clearTimeout(planTimer);
     planTimer = setTimeout(flushPlan, 150);
   }
@@ -415,52 +399,11 @@ async function main() {
     if (current() && !custom()) renderPlan(status(cfg));
   }
   function renderPlan(check) {
-    const c = cfg,
-      b = c.vllm_bench_cfg,
-      n = check.n;
-    $("steps").innerHTML = stages()
-      .map(
-        ([t, desc], i) =>
-          '<div class="step"><span class="num">0' +
-          (i + 1) +
-          "</span><div><strong>" +
-          t +
-          "</strong><p>" +
-          safe(desc) +
-          "</p></div></div>",
-      )
-      .join("");
-    let ok = [
-      ["GPU 需求", n + " GPU"],
-      ["服务端口", c.vllm_deploy_cfg["--port"]],
-    ];
-    if (b["--dataset-name"] === "random" && check.max)
-      ok.push(["单请求上下文", check.total + " / " + check.max]);
-    $("checks").innerHTML =
-      (!check.invalid.length
-        ? ok
-            .map(
-              ([key, x]) =>
-                '<div class="checkline"><i>' +
-                icon("ok") +
-                "</i>" +
-                key +
-                '<span class="ml mono">' +
-                safe(x) +
-                "</span></div>",
-            )
-            .join("")
-        : "") +
-      [...check.invalid, ...check.tips]
-        .map(
-          (t) =>
-            '<div class="checkline bad"><i>' +
-            icon("warn") +
-            "</i>" +
-            safe(t) +
-            "</div>",
-        )
-        .join("");
+    tell([...check.invalid, ...check.tips].join("；"), check.invalid.length ? "bad" : "tip");
+  }
+  function tell(text, tone = "") {
+    $("notice").innerHTML = text &&
+      '<span class="' + tone + '" title="' + safe(text) + '">' + safe(text) + "</span>";
   }
   function draw(update = true) {
     clearTimeout(planTimer);
@@ -480,7 +423,7 @@ async function main() {
       c.container_cfg.image_name + ":" + c.container_cfg.image_tag;
     $("env").title = $("imageText").textContent;
     $("nodeText").textContent = multi ? "多机 · Ray" : "单机 · Docker";
-    $("runTitle").textContent = runName() || "按时间命名";
+    $("name").title = runName() || "按时间命名";
     $("undo").disabled = !historyStack.length;
     $("dirty").hidden = str(c) === str(initial) && !custom();
     $("input").disabled = $("output").disabled =
@@ -489,15 +432,15 @@ async function main() {
     $("epVal").textContent = val("ep") ? "EP " + val("tp") * val("dp") : "关闭";
     $("profile").setAttribute("aria-checked", !!p.enable);
     $("profSub").textContent = p.enable
-      ? "分开运行计时轮与采集轮"
+      ? "独立计时与采集"
       : "仅运行基准计时";
     $("capture").textContent = p.enable
-      ? "跳过 " +
+      ? "采集目标 · " + modeName(p) + " · 跳过 " +
         (p.delay_iterations || 0) +
         " 步 · " +
         (p.max_iterations ? "采集 " + p.max_iterations + " 步" : "不限步数") +
         "　›"
-      : "采集选项　›";
+      : "选择采集目标　›";
     const n = check.n;
     $("world").textContent =
       "TP " +
@@ -550,26 +493,6 @@ async function main() {
     $("json").value = str(data);
     $("json").readOnly = !fn;
   }
-  function inspectAdvanced() {
-    jsonModal(
-      "高级配置",
-      "完整 VAP 配置。可编辑多机节点、时钟探针、挂载、环境变量及自定义 vLLM 参数。",
-      cfg,
-      (c) => commit(c, { poolReset: true }),
-    );
-  }
-  $("preview").onclick = () =>
-    custom()
-      ? jsonModal(
-          "集群方案",
-          "config 为共享参数，overrides 中的独立设置需要支持分节点配置的执行器。",
-          project(),
-        )
-      : jsonModal(
-          "配置预览",
-          "将使用以下字段导出 JSON。实际运行前请在目标 VAP 环境验证。",
-          cfg,
-        );
   $("capture").onclick = () => {
     let p = cfg.profiler_cfg;
     const opts = {
@@ -581,12 +504,20 @@ async function main() {
     };
     modal(
       "Torch Profiler 采集",
-      '<p>参数仅影响单独的采集轮。最大步数为 0 表示不设上限。</p><div class="fields two"><label>跳过步数<input type="number" min="0" id="delay" value="' +
+      '<p>仅调整采集轮，基准计时不变。采集结束后按 Rank 检查实际阶段。</p>' +
+        '<label>采集目标<select id="captureMode">' +
+        Object.entries(modes).map(([key, [name]]) =>
+          '<option value="' + key + '">' + name + '</option>'
+        ).join("") +
+        '</select></label><p id="captureHint" role="status"></p>' +
+        '<div class="fields two"><label>跳过步数<input type="number" min="0" id="delay" value="' +
         safe(p.delay_iterations || 0) +
         '"></label><label>最大采集步数<input type="number" min="0" id="iters" value="' +
         safe(p.max_iterations || 0) +
         '"></label><label>采集请求数<input type="number" id="samples" placeholder="沿用基准请求数" min="1" value="' +
         safe(p.profile_num_prompts ?? "") +
+        '"></label><label id="rateField">采集请求速率（请求/秒）<input id="mixedRate" type="number" min="0.001" step="any" value="' +
+        safe(p.mixed_request_rate ?? 50) +
         '"></label></div><div class="fields two">' +
         Object.entries(opts)
           .map(
@@ -607,6 +538,18 @@ async function main() {
         for (const k of ["delay", "iters", "samples"])
           if (!$(k).checkValidity() || (k !== "samples" && !$(k).value))
             throw Error("请检查步数与请求数");
+        q.capture_mode = $("captureMode").value;
+        if (q.capture_mode === "mixed") {
+          if (!$("mixedRate").checkValidity() || !(+$("mixedRate").value > 0))
+            throw Error("请填写有效的采集请求速率");
+          if (val("cc") < 2 || (+$("samples").value || val("prompts")) < 2 ||
+              (cfg.vllm_bench_cfg["--dataset-name"] === "random" && val("output") < 2))
+            throw Error("Mixed 需要至少 2 个并发、2 个请求和 2 个输出 tokens");
+          q.mixed_request_rate = +$("mixedRate").value;
+        }
+        if (q.capture_mode === "decode" && +$("delay").value < 1)
+          throw Error("Decode 需要至少跳过 1 步");
+        if (q.capture_mode !== "manual") q.enable = true;
         q.delay_iterations = +$("delay").value;
         q.max_iterations = +$("iters").value;
         q.profile_num_prompts = +$("samples").value || null;
@@ -614,6 +557,30 @@ async function main() {
         commit(c);
       },
     );
+    const mode = $("captureMode");
+    const selected = Object.hasOwn(modes, p.capture_mode) ? p.capture_mode : "manual";
+    mode.value = selected;
+    const windows = {
+      manual: [p.delay_iterations ?? 0, p.max_iterations ?? 0],
+      prefill: [0, 16], decode: [12, 20], mixed: [0, 64], full: [0, 0],
+    };
+    windows[selected] = [p.delay_iterations ?? 0, p.max_iterations ?? 0];
+    let previous = selected;
+    function showMode() {
+      const m = mode.value;
+      $("captureHint").textContent = modes[m][1];
+      $("rateField").hidden = m !== "mixed";
+      $("mixedRate").disabled = m !== "mixed";
+      $("delay").disabled = !["manual", "decode"].includes(m);
+      $("iters").disabled = m === "full";
+      [$("delay").value, $("iters").value] = windows[m].map(String);
+      previous = m;
+    }
+    mode.onchange = () => {
+      windows[previous] = [$("delay").value, $("iters").value];
+      showMode();
+    };
+    showMode();
   };
   $("import").onclick = () => $("file").click();
   $("file").onchange = async (e) => {
@@ -627,6 +594,11 @@ async function main() {
       flash("无法导入 · " + err.message);
     }
     e.target.value = "";
+  };
+  $("batch").onclick = () => {
+    if (ready() && (cfg.container_cfg.devices || []).length && !custom())
+      sessionStorage.setItem("vap.batch.base", JSON.stringify(cfg));
+    location.href = "/public/batch.html";
   };
   $("export").onclick = () => {
     if (custom()) {
@@ -656,8 +628,6 @@ async function main() {
         forgetModels();
         if (ready()) scan();
       } else invalidate(prev, cfg);
-      proposal = null;
-      $("changes").replaceChildren();
       draw();
     }
   };
@@ -688,141 +658,16 @@ async function main() {
       lastEdit = cfg;
     };
   }
-  function propose() {
-    const t = $("ask").value.trim(),
-      mods = {};
-    if (!t) {
-      $("ask").focus();
-      return;
-    }
-    const pattern = {
-      tp: "tp|张量并行",
-      pp: "pp|流水线并行",
-      dp: "dp|数据并行",
-      cc: "并发(?:数|上限)?|concurrency",
-      prompts: "请求(?:总数|数)|prompts",
-      input: "输入(?:长度)?|input",
-      output: "输出(?:长度)?|output",
-    };
-    for (let [k, p] of Object.entries(pattern)) {
-      const m = t.match(
-        new RegExp(
-          "(?:" +
-            p +
-            ")\\s*(?:调到|改为|改成|设为|设置为|为|=|:|：)?\\s*(\\d+)(?![\\d.kK])",
-          "i",
-        ),
-      );
-      if (m) mods[k] = +m[1];
-    }
-    for (let [key, word] of [
-      ["ep", "EP|专家并行"],
-      ["profile", "采集|profiling|profiler"],
-    ]) {
-      let m = t.match(
-        new RegExp("(开启|打开|启用|关闭|关掉|禁用)\\s*(?:" + word + ")", "i"),
-      );
-      if (m) mods[key] = ["开启", "打开", "启用"].includes(m[1]);
-    }
-    let entries = Object.entries(mods).filter(([k, v]) => v !== val(k));
-    if (!entries.length) {
-      $("changes").textContent =
-        "未识别到可修改的字段。可输入 TP2、并发 32、关闭采集等。";
-      return;
-    }
-    const c = clone(cfg);
-    for (let [k, v] of entries) put(c, k, v);
-    if (
-      !c.distributed_cfg?.enable &&
-      entries.some(([k]) => ["tp", "pp", "dp"].includes(k)) &&
-      count(c) <= available().length &&
-      count(c) > 0 &&
-      count(c) !== c.container_cfg.devices?.length
-    ) {
-      const chosen = c.container_cfg.devices || [];
-      c.container_cfg.devices = [
-        ...chosen,
-        ...available().filter((x) => !chosen.includes(x)),
-      ].slice(0, count(c));
-      entries.push(["devices", count(c)]);
-    }
-    const display = (v) =>
-      typeof v === "boolean" ? (v ? "开" : "关") : String(v);
-    let check = status(c);
-    $("changes").innerHTML =
-      entries
-        .map(
-          ([k, v]) =>
-            '<div class="delta"><span>' +
-            (names[k] || "设备数") +
-            "</span><b>" +
-            safe(
-              display(
-                k === "devices"
-                  ? cfg.container_cfg.devices?.length || "全部"
-                  : val(k),
-              ),
-            ) +
-            " → " +
-            safe(display(v)) +
-            "</b></div>",
-        )
-        .join("") +
-      (check.invalid.length
-        ? '<p class="bad">' + safe(check.invalid.join(" · ")) + "</p>"
-        : "") +
-      '<div class="line"><button id="cancelChange">取消</button><button id="apply" class="primary ml" ' +
-      (check.invalid.length ? "disabled" : "") +
-      ">应用修改</button></div>";
-    proposal = c;
-    $("apply").onclick = () => {
-      if (proposal) {
-        commit(proposal);
-        $("ask").value = "";
-        flash("配置已更新，可撤销");
-      }
-    };
-    $("cancelChange").onclick = () => {
-      proposal = null;
-      $("changes").replaceChildren();
-    };
-  }
-  $("ask").oninput = () => {
-    proposal = null;
-    $("changes").replaceChildren();
-  };
-  $("sample").onclick = () => {
-    $("ask").value =
-      val("tp") === 4
-        ? "改为 TP2 PP2，输入 4096，并发 32"
-        : "改为 TP4 PP1 DP1，并发 64";
-    $("ask").oninput();
-    $("ask").focus();
-  };
-  $("propose").onclick = propose;
-  $("ask").onkeydown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      propose();
-    }
-  };
   const hosts = [live.head, ...(initial.distributed_cfg.worker_nodes || [])],
     roots = live.roots,
     GiB = 2 ** 30;
   $("host").value = live.head;
-  $("mode").textContent = live.head;
+  $("mode").textContent = live.head || "未连接机器";
   for (let [id, arr] of [
-    ["hosts", hosts],
+    ["hosts", hosts.filter(Boolean)],
     [
       "headOptions",
-      [
-        ...new Set([
-          live.head,
-          ...(["18992", "18998", "19007"].includes(location.port)
-            ? ["cse-ai-8", "cse-ai-17", "wsl"]
-            : []),
-        ]),
-      ],
+      [...new Set([...(live.known || []).map((m) => m.host), ...live.machines])],
     ],
     ["roots", roots],
   ])
@@ -842,13 +687,13 @@ async function main() {
     gpuToken = 0,
     modelToken = 0,
     first = true;
-  // An edited destination never becomes the identity of this Linux process.
-  const host = () => live.head,
-    destination = () => $("host").value.trim().toLowerCase().replace(/\.$/, ""),
-    switchingHead = () =>
-      destination() !== host().toLowerCase().replace(/\.$/, ""),
+  // Typing a name changes nothing until it is connected.
+  const host = (c = cfg) => c.host || "",
+    destination = () =>
+      $("host").value.trim().toLowerCase().replace(/^.*@/, "").replace(/\.$/, "").replace(/\.amd\.com$/, ""),
+    switchingHead = () => !!destination() && destination() !== host(),
     nodes = (c = cfg) => [
-      host(),
+      host(c),
       ...(c.distributed_cfg?.enable
         ? c.distributed_cfg.worker_nodes || []
         : []),
@@ -880,8 +725,6 @@ async function main() {
   function forget() {
     clearResults();
     deviceSnapshot = [];
-    proposal = null;
-    $("changes").replaceChildren();
     gpuToken++;
     conn = "";
     cards = [];
@@ -890,7 +733,10 @@ async function main() {
     forgetModels();
   }
   function invalidate(a, b) {
-    if (target(a) !== target(b)) forget();
+    if (target(a) !== target(b)) {
+      forget();
+      signing = null;
+    }
     else if (root(a) !== root(b)) forgetModels();
   }
   function scope(group) {
@@ -965,9 +811,192 @@ async function main() {
     }
     if (gpuToken === token) renderCluster();
   }
-  async function connect(retry = false) {
+  let known = live.known || [],
+    signing = null;
+  function knownRow(name, facts) {
+    const old = known.find((m) => m.host === name);
+    known = [{ ...old, ...facts, host: name }, ...known.filter((m) => m !== old)];
+  }
+  async function signIn({ user = signing?.user || "", password = "", trust = "" } = {}) {
+    forget();
+    const token = gpuToken,
+      name = host();
+    signing = { user };
+    probing = true;
+    draw();
+    let reply;
+    try {
+      reply = await api("/api/machine/sign-in", {
+        host: name,
+        user,
+        password,
+        trust,
+        keep: $("siKeep").checked,
+      });
+    } catch (e) {
+      reply = { failed: e.message, password: !!password };
+    }
+    if (token !== gpuToken) return;
+    probing = false;
+    if (reply.ok) {
+      signing = null;
+      if (reply.message) flash(reply.message);
+      return connect(false, true);
+    }
+    hostError = reply.failed || "";
+    signing = reply.trust || reply.password ? { user, ...reply } : null;
+    draw();
+    if (!signing) return;
+    $("siUser").value = signing.user;
+    $("siPassword").value = "";
+    if (!signing.trust) $(signing.user ? "siPassword" : "siUser").focus();
+  }
+  $("signIn").onsubmit = (e) => {
+    e.preventDefault();
+    if (!signing || probing) return;
+    signIn(
+      signing.trust
+        ? { trust: signing.trust }
+        : { user: $("siUser").value.trim(), password: $("siPassword").value },
+    );
+  };
+  $("siCancel").onclick = () => {
+    signing = null;
+    draw();
+  };
+  const ago = (seconds) => {
+    const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+    if (minutes < 1) return "刚刚";
+    if (minutes < 60) return minutes + " 分钟前";
+    if (minutes < 1440) return Math.floor(minutes / 60) + " 小时前";
+    return Math.floor(minutes / 1440) + " 天前";
+  };
+  let picks = [],
+    cursor = -1,
+    dropping = "";
+  function machineRows() {
+    const typed = switchingHead() ? destination() : "",
+      fits = (name) => name.includes(typed),
+      names = known.map((m) => m.host),
+      used = known.filter((m) => fits(m.host)),
+      others = (live.machines || []).filter((n) => !names.includes(n) && fits(n)),
+      exact = [...names, ...(live.machines || [])].includes(typed);
+    picks = [...used.map((m) => m.host), ...others];
+    // An exact name comes first, so that Enter never takes a longer one.
+    const fresh = typed && !exact && /^[a-z0-9_][a-z0-9_.-]{0,252}$/.test(typed);
+    if (fresh) picks.push(typed);
+    if (!typed) cursor = -1;
+    else if (cursor < 0) cursor = exact ? picks.indexOf(typed) : 0;
+    cursor = Math.min(cursor, picks.length - 1);
+    const mark = (name) =>
+        (picks[cursor] === name ? " at" : "") + (!typed && host() === name ? " now" : ""),
+      open = (name, inner) =>
+        `<button class="kmGo${mark(name)}" data-host="${safe(name)}" title="连接 ${safe(name)}">${inner}</button>`,
+      facts = (m) =>
+        [
+          m.cards && `${m.cards} × ${safe(String(m.card || "GPU").replace(/^AMD |Radeon (AI )?(PRO )?/gi, ""))}`,
+          m.memory && Math.round(m.memory / GiB) + " GB",
+          safe(m.user),
+          m.password && "<em>重启后要输密码</em>",
+        ].filter(Boolean);
+    const row = (m) =>
+      dropping === m.host
+        ? `<div class="kmAsk"><span>移除 ${safe(m.host)}？${m.key ? "<small>它上面 VAP 的公钥也会删掉</small>" : ""}</span><button data-yes>移除</button><button data-no>取消</button></div>`
+        : `<div class="km">${open(m.host, `<i>${icon("chip")}</i><b>${safe(m.host)}</b><span>${facts(m).join(" · ") || "还没有读到显卡"}</span>${m.last ? `<time>${ago(m.last)}</time>` : ""}`)}<button class="kmDrop" data-drop="${safe(m.host)}" title="移除" aria-label="移除 ${safe(m.host)}">×</button></div>`;
+    const plain = (list) =>
+        `<div class="kmHosts plain">${list.map((n) => open(n, `<b>${safe(n)}</b>`)).join("")}</div>`,
+      title = (text, n) => `<h3>${text}<span>${n}</span></h3>`;
+    return (
+      (used.length ? title("连接过", used.length) + `<div class="kmHosts">${used.map(row).join("")}</div>` : "") +
+      (others.length ? title("SSH 配置", others.length) + plain(others) : "") +
+      (fresh ? "<h3>新机器</h3>" + plain([typed]) : "")
+    );
+  }
+  function renderIdle() {
+    const html = machineRows(),
+      typing = switchingHead(),
+      form = !!signing && !probing && !typing,
+      name = host();
+    if (ready()) $("host").setAttribute("list", "headOptions");
+    else $("host").removeAttribute("list");
+    let head = "选一台机器",
+      text = hostError || "从列表里选，或者输入新的机器名。",
+      bad = !!hostError,
+      action = "";
+    if (typing) {
+      bad = !picks.length;
+      head = picks[cursor] || "机器名无效";
+      text = bad ? "请输入主机名、域名或 SSH 别名。" : "按 Enter 连接" + (picks.length > 1 ? "，↑ ↓ 换一台。" : "。");
+    } else if (probing) {
+      head = (signing ? "正在登录 " : "正在连接 ") + name;
+      text = "读取显卡、内存和磁盘信息。";
+      bad = false;
+      action = "取消";
+    } else if (form && signing.trust) {
+      head = "第一次连接 " + name;
+      text = "请核对主机指纹，确认连到的就是这台机器。";
+      bad = false;
+    } else if (form) {
+      head = "登录 " + name;
+      text = hostError || signing.message || "这台机器没有免密登录。";
+      bad = !!(hostError || signing.message);
+    } else if (name) {
+      head = hostError ? name + " 没连上" : name;
+      text = hostError || "还没有连接。";
+      action = hostError ? "重试" : "连接";
+    }
+    $("idleHead").textContent = head;
+    $("idleText").textContent = text;
+    $("idleText").className = bad ? "bad" : "";
+    $("idleGo").hidden = !action;
+    $("idleGo").textContent = action;
+    $("idleGo").className = probing ? "" : "primary";
+    $("signIn").hidden = !form;
+    if (form) {
+      $("siTrust").hidden = !signing.trust;
+      $("siTrust").textContent = signing.trust || "";
+      $("siFields").hidden = !!signing.trust;
+      $("siGo").textContent = signing.trust ? "一致，继续" : "登录";
+    }
+    if ($("knownMachines").fingerprint === html) return;
+    $("knownMachines").fingerprint = html;
+    $("knownMachines").innerHTML = html;
+  }
+  function stopConnecting() {
+    forget();
+    signing = null;
+    draw(false);
+  }
+  function choose(name) {
+    const user = $("host").value.match(/^\s*[^@]+@/)?.[0].trim() || "";
+    if (probing) stopConnecting();
+    $("host").value = user + name;
+    draw(false);
+    return $("connect").onclick();
+  }
+  $("idleGo").onclick = () => (probing ? stopConnecting() : choose(host()));
+  $("knownMachines").onclick = async (e) => {
+    const data = e.target.closest("button")?.dataset;
+    if (!data) return;
+    if (data.host) return choose(data.host);
+    const gone = "yes" in data && dropping;
+    dropping = data.drop || "";
+    renderIdle();
+    if (!gone) return;
+    try {
+      const reply = await api("/api/machine/forget", { host: gone });
+      known = reply.known;
+      if (reply.message) flash(reply.message);
+      if (remembered() === gone) localStorage.removeItem(machineKey);
+    } catch (error) {
+      flash(error.message);
+    }
+    renderIdle();
+  };
+  async function connect(retry = false, signedIn = false) {
     if (switchingHead()) return;
     if (probing || running) return;
+    signing = null;
     const prior = ready(),
       old = available(),
       known = retry ? deviceSnapshot.slice() : [];
@@ -978,7 +1007,9 @@ async function main() {
       new Set(nodes()).size !== nodes().length ||
       (cfg.distributed_cfg?.enable && nodes().length === 1)
     )
-      hostError = "请填写主机与不重复的 Worker";
+      hostError = host()
+        ? "请填写主机与不重复的 Worker"
+        : "请先选择运行实验的 Linux 机器";
     if (hostError) {
       draw();
       return;
@@ -1005,6 +1036,9 @@ async function main() {
       cards = mergeCards(deviceSnapshot);
       conn = target();
       stamp = Date.now();
+      remember();
+      if (nodes().length === 1 && cards.length)
+        knownRow(host(), { cards: cards.length, card: cards[0].name || cards[0].gfx, memory: cards[0].total, last: stamp / 1000 });
       const free = available(),
         c = clone(cfg),
         chosen = c.container_cfg.devices || [];
@@ -1025,9 +1059,41 @@ async function main() {
       if (token === gpuToken) {
         probing = false;
         conn = "";
-        hostError = e.message;
+        if (deviceSnapshot[0]?.sign_in && !signedIn && nodes().length === 1) return signIn();
+        hostError = deviceSnapshot.length === 1 ? deviceSnapshot[0].error || e.message : e.message;
         draw();
       }
+    }
+  }
+
+  // The last machine the user connected to, also for a new browser tab.
+  const machineKey = "vap.machine.v1";
+  function remember() {
+    try {
+      localStorage.setItem(machineKey, host());
+    } catch {}
+  }
+  function remembered() {
+    try {
+      return localStorage.getItem(machineKey) || "";
+    } catch {
+      return "";
+    }
+  }
+  // Newer device states without leaving the connected page.
+  async function renew() {
+    const token = gpuToken;
+    try {
+      const rows = await request("gpu");
+      if (token !== gpuToken || !ready()) return;
+      verify(rows);
+      deviceSnapshot = rows;
+      cards = mergeCards(rows);
+      stamp = Date.now();
+      draw();
+    } catch (e) {
+      if (token === gpuToken)
+        flash("刷新设备状态失败，显示的是上次检测的结果 · " + e.message);
     }
   }
 
@@ -1134,21 +1200,8 @@ async function main() {
       ? [host(), null, null]
       : actual;
   }
-  function setMode(enabled) {
-    if (probing || running || !!cfg.distributed_cfg?.enable === enabled) return;
-    const next = clone(cfg);
-    next.distributed_cfg = {
-      ray_port: 6379,
-      worker_nodes: [],
-      ...next.distributed_cfg,
-      enable: enabled,
-    };
-    if (!enabled && next.clock_probe_cfg) next.clock_probe_cfg.enabled = false;
-    view = "map";
-    commit(next);
-  }
-  $("oneHost").onclick = () => setMode(false);
-  $("manyHosts").onclick = () => setMode(true);
+  // Multi-node plans remain readable by the CLI, but cannot be armed from this page.
+  $("manyHosts").disabled = true;
   function addServer() {
     if (probing || running) return;
     modal(
@@ -1175,42 +1228,73 @@ async function main() {
     $("workerInput").focus();
   }
   $("addServer").onclick = addServer;
+  let locked = false;
   function syncHead() {
-    const pending = switchingHead();
-    $("machines").classList.toggle("switching", pending);
-    $("headChange").hidden = !pending;
-    $("parameterTab").disabled = $("planTab").disabled = pending;
+    const pending = switchingHead(),
+      empty = !host();
+    $("mode").textContent = host() || "未连接机器";
+    $("headChange").hidden = !pending || empty;
+    $("parameterTab").disabled = $("planTab").disabled = (pending && !ready()) || empty;
+    if (empty || locked)
+      for (const id of ["nodes", "advanced", "export"])
+        $(id).disabled = empty;
+    locked = empty;
     if (!pending) return;
     const valid = /^[a-z0-9_][a-z0-9_.-]{0,252}$/.test(destination());
     $("oneHost").disabled = $("manyHosts").disabled = true;
     $("prepare").disabled = $("scan").disabled = $("speed").disabled = true;
-    $("connect").disabled = !valid || probing || running || posting;
-    $("connect").textContent = "切换主节点";
-    $("connect").title = "在本机控制台验证并打开目标主机";
+    $("connect").disabled = !valid || running || posting;
+    $("connect").textContent = "预连接并检测";
+    $("connect").title = "通过 SSH 只读检测这台机器";
     $("connect").classList.add("primary");
-    $("connState").textContent = "待切换";
+    if (ready()) {
+      $("hostInfo").textContent = "现在仍连着 " + host() + "，下面显示的还是它。点「预连接并检测」才会换成 " + destination() + "。";
+      return;
+    }
+    $("idle").hidden = false;
+    $("connState").textContent = "待连接";
     $("connState").title = host();
-    $("hostInfo").textContent = valid
-      ? "当前仍在 " + host() + "。切换后使用目标机器的配置，原有实验继续运行。"
-      : "请输入已配置的主机名、域名或 SSH 别名。";
+    renderIdle();
   }
   function cancelHead() {
     $("host").value = host();
     draw(false);
   }
   $("cancelHead").onclick = cancelHead;
-  $("host").oninput = () => (switchingHead() ? syncHead() : draw(false));
+  $("host").oninput = () => {
+    cursor = -1;
+    if (switchingHead()) syncHead();
+    else draw(false);
+  };
+  $("host").onfocus = () => $("host").select();
+  $("host").onblur = () => {
+    if (!destination()) $("host").value = host();
+  };
   $("host").onkeydown = (e) => {
     if (e.isComposing) return;
     if (e.key === "Escape") cancelHead();
-    if (e.key === "Enter") $("connect").onclick();
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step && !ready() && switchingHead() && picks.length) {
+      e.preventDefault();
+      cursor = (cursor + step + picks.length) % picks.length;
+      renderIdle();
+      $("knownMachines").querySelector(".at")?.scrollIntoView({ block: "nearest" });
+    }
+    if (e.key !== "Enter") return;
+    if (!ready() && switchingHead() && picks[cursor]) choose(picks[cursor]);
+    else $("connect").onclick();
   };
   $("connect").onclick = () => {
     if ($("connect").disabled) return;
-    if (!switchingHead()) return connect();
-    location.assign(
-      "http://localhost:18990/?target=" + encodeURIComponent(destination()),
-    );
+    const user = $("host").value.includes("@") ? $("host").value.trim().split("@")[0] : "";
+    if (switchingHead()) {
+      const next = clone(cfg);
+      next.host = destination();
+      next.container_cfg.devices = [];
+      commit(next, { poolReset: true });
+    }
+    $("host").value = host();
+    return user ? signIn({ user }) : connect();
   };
   $("editModel").onclick = () => chooseTab("parameter", true);
   $("root").oninput = () => {
@@ -1309,6 +1393,8 @@ async function main() {
         return (
           '<button class="gpu" data-index="' +
           i +
+          '" data-node="' +
+          safe(g.path.split("/").pop()) +
           '" aria-pressed="' +
           on +
           '" ' +
@@ -1357,10 +1443,6 @@ async function main() {
     $("currentModel").textContent =
       scanError || m?.name || val("model") || "请在实验参数中选择权重";
     $("currentModel").title = $("currentModel").textContent;
-    $("plan").querySelector("h2").innerHTML =
-      icon("flow") + (ok && m ? "运行计划" : "启动准备");
-    $("runTitle").textContent =
-      ok && m ? runName() || "按时间命名" : "配置推理服务与性能采集";
     $("nodes").innerHTML =
       (cfg.distributed_cfg?.enable ? "管理节点" : "SSH 与 Ray 设置") +
       " " +
@@ -1393,17 +1475,17 @@ async function main() {
     document.body.classList.toggle("busy", probing);
     $("idle").hidden = ok;
     $("inventory").hidden = !ok;
-    $("idle").classList.toggle("pulse", probing);
-    $("idleHead").textContent = probing
-      ? "读取 GPU 状态…"
-      : hostError
-        ? "连接未完成"
-        : "等待预连接";
-    $("idleText").textContent =
-      hostError || "点击「预连接并检测」读取本机 GPU 和权重目录。";
-    $("idleText").className = hostError ? "bad" : "";
+    renderIdle();
     if (ok) {
       renderCards(selected);
+      serverView.update(multi ? "" : host(), deviceSnapshot[0]?.host, cards, selected);
+      machineTestView.update(
+        multi ? "" : host(),
+        selected,
+        cfg.model_cfg.model_name && root().startsWith("/")
+          ? root().replace(/\/+$/, "") + "/" + cfg.model_cfg.model_name
+          : null,
+      );
       $("gpuCaption").innerHTML =
         (multi ? "每节点 " : "") +
         "<strong>" +
@@ -1419,7 +1501,7 @@ async function main() {
       $("wire").textContent = free.length
         ? multi
           ? "仅可选所有节点共同空闲的路径 · 显示最高占用"
-          : "显存已用 / 总量　·　超过 1 GiB 标为占用"
+          : "点卡片选中或取消　·　显存已用超过 1 GiB 标为占用"
         : "没有共同空闲的设备，请刷新或切换主机";
       $("wire").className = free.length ? "" : "warn";
     }
@@ -1528,42 +1610,9 @@ async function main() {
     $("export").title = ok
       ? "导出当前 VAP 配置"
       : "尚未探测主机，将导出未验证的配置";
-    if (!ok || !m) {
-      $("steps").innerHTML = [
-        [
-          "检测设备",
-          ok
-            ? selected.length + " / " + free.length + " 张空闲卡已选"
-            : "连接主机并检查可用 GPU",
-        ],
-        ["选择模型", scanning ? "正在读取权重目录…" : "从目标主机选择权重目录"],
-        [
-          "确认运行计划",
-          "部署服务、基准计时" + (val("profile") ? "、采集 Trace" : ""),
-        ],
-      ]
-        .map(
-          ([a, b], i) =>
-            '<div class="step ' +
-            ((i === 0 && !ok) || (i === 1 && ok) ? "active" : "pending") +
-            '"><span class="num">' +
-            (ok && i === 0 ? "✓" : "0" + (i + 1)) +
-            "</span><div><strong>" +
-            a +
-            "</strong><p>" +
-            b +
-            "</p></div></div>",
-        )
-        .join("");
-      if (ok && !m)
-        $("checks").innerHTML =
-          "<small>选择权重后显示并行与上下文检查。</small>";
-      if (!ok)
-        $("checks").innerHTML =
-          "<small>可先编辑全部参数，检测后再确认设备。</small>";
-    }
-    document.querySelector(".asideNote").textContent =
-      "设备状态为检测时的快照。启动前将检查配置、端口与运行环境。";
+    if (!ok)
+      tell(host() ? "检测设备后才能启动" : "先选择并连接一台机器");
+    else if (!m) tell(scanning ? "正在读取权重目录…" : "还没有选择模型权重", "tip");
     renderCluster();
   }
   $("help").onclick = () =>
@@ -1573,7 +1622,7 @@ async function main() {
         safe(live.head) +
         " 上启动。多机模式下，点击预连接后才通过 SSH 检测工作节点。手动测速会在每对节点间双向传输数据。</p><p>显存占用超过 1 GiB 视为忙碌。多机模式按所有节点共同空闲的设备路径选卡。</p><p>权重搜索范围由服务配置和 VAP_MODEL_ROOTS 指定。当前目录：" +
         safe(roots.join("、")) +
-        "。检测到元数据后，按注意力头数与层数筛选并行选项。</p><p>配置助手使用本地规则。校验通过后，点击确认启动才会提交实验。</p>",
+        "。检测到元数据后，按注意力头数与层数筛选并行选项。</p><p>校验通过后，点击确认启动才会提交实验。Agent 可以替你改配置，启动前会先问你。</p>",
       null,
     );
 
@@ -1921,7 +1970,10 @@ async function main() {
   const tabNames = ["machine", "parameter", "plan"];
   let workspace = "machine";
   function chooseTab(name, focus = false) {
-    if (switchingHead() && name !== "machine") return;
+    if (switchingHead() && name !== "machine") {
+      if (!ready()) return;
+      cancelHead();
+    }
     if (name === "plan" && !narrowScreen.matches) name = "parameter";
     workspace = name;
     syncWorkspace();
@@ -2011,7 +2063,7 @@ async function main() {
     validShape(c);
     if (special) {
       if (
-        v.head !== live.head ||
+        v.head !== host(c) ||
         !v.head.trim() ||
         !v.overrides ||
         Array.isArray(v.overrides) ||
@@ -2953,11 +3005,6 @@ async function main() {
     }
     if (view === "map") renderGraph();
     if (view === "speed") renderSpeed();
-    if (failed.length)
-      $("checks").innerHTML =
-        '<div class="red">请先恢复以下节点的连接<br>' +
-        failed.map((x) => safe(x.h)).join("、") +
-        "</div>";
   }
 
   $("inherit").onclick = () =>
@@ -3101,7 +3148,7 @@ async function main() {
       multi = !!cfg.distributed_cfg?.enable;
     $("manyHosts").setAttribute("aria-pressed", multi);
     $("oneHost").setAttribute("aria-pressed", !multi);
-    $("oneHost").disabled = $("manyHosts").disabled = probing || running;
+    $("oneHost").disabled = probing || running;
     $("cluster").hidden = !multi;
 
     $("prepare").title = "";
@@ -3126,38 +3173,6 @@ async function main() {
       $("projectWarning").textContent =
         distinct.length +
         " 台有独立配置。当前 VAP 仅支持统一参数，可保存集群方案并重新导入。恢复继承后可导出标准 JSON。";
-      $("plan").querySelector("h2").innerHTML = icon("flow") + "节点配置预览";
-      $("steps").innerHTML = all
-        .map((h, i) => {
-          const local = perHost[h],
-            dev = local?.devices || cfg.container_cfg.devices || [],
-            available = deviceSnapshot[i]?.gpus
-              ? mergeCards([deviceSnapshot[i]])
-                  .filter((g) => g.state === "空闲")
-                  .map((g) => g.path)
-              : null;
-          const valid =
-            dev.length >= val("tp") &&
-            (!available || dev.every((p) => available.includes(p)));
-          return (
-            '<div class="step"><span class="num">' +
-            (i ? "W" + i : "H") +
-            "</span><div><strong>" +
-            safe(h) +
-            '</strong><p class="' +
-            (valid ? "" : "bad") +
-            '">' +
-            (local ? "独立" : "继承") +
-            " · " +
-            dev.length +
-            " GPU" +
-            (valid ? "" : " · 检查选卡") +
-            "</p></div></div>"
-          );
-        })
-        .join("");
-      $("checks").innerHTML =
-        "<small>并行菜单按共享配置筛选。独立方案仅供保存与编辑。</small>";
       $("prepare").title = "存在独立设置，请先恢复继承";
     } else $("prepare").title = "";
   }
@@ -3171,8 +3186,8 @@ async function main() {
     $("runNote").textContent = "";
     $("console").textContent = "";
     $("stop").hidden = $("submitRun").hidden = true;
-    $("review").href = "/public/workspace.html?view=runs";
-    $("review").textContent = "实验记录";
+    $("review").href = "/public/workspace.html";
+    $("review").textContent = "Trace 分析";
     confirmConfig = null;
     $("runner").showModal();
     return ++generation;
@@ -3187,9 +3202,23 @@ async function main() {
       : state.exit_code === 0
         ? "实验完成"
         : state.exit_code != null
-          ? "实验已结束 · " + state.exit_code
+          ? state.failure
+            ? "实验失败"
+            : "实验已结束 · " + state.exit_code
           : "当前没有运行中的实验";
-    $("runNote").textContent = state.run_dir || "可在实验记录中查看历史任务";
+    $("runNote").textContent =
+      state.failure || state.run_dir || "采集过的运行可以在 Trace 分析里打开";
+    const coverage = state.phase_coverage;
+    if (coverage?.ranges && !state.failure) {
+      const labels = {hit: "命中目标", miss: "未命中目标", partial: "仅部分 Rank 命中",
+        unknown: "未识别到阶段标记", observed: "已检查阶段"};
+      const counts = ["prefill", "decode", "mixed"].map((k) => {
+        const [lo, hi] = coverage.ranges[k];
+        return modes[k][0] + " " + (lo === hi ? lo : lo + "–" + hi);
+      });
+      $("runNote").textContent = modeName({capture_mode: coverage.mode}) + " · " +
+        labels[coverage.status] + "　|　每 Rank 步数　" + counts.join("　");
+    }
     $("stop").hidden = !state.running || state.stop_requested;
     const output = Object.entries(state.logs || {})
       .filter(([, v]) => v?.content)
@@ -3331,7 +3360,7 @@ async function main() {
   // runner, pending actions, authentication or an in-progress speed test.
   const draftKey = "vap.launch.v1";
   const source = JSON.stringify([
-    live.head,
+    initial.host,
     server.path,
     server.mtime_ns,
     live.roots,
@@ -3385,6 +3414,7 @@ async function main() {
       const { special, c } = validatePlan(draft.plan);
       if (!special) return;
       cfg = c;
+      $("host").value = host();
       pool = [...new Set([...pool, ...(cfg.container_cfg.devices || [])])];
       perHost = Object.assign(Object.create(null), draft.plan.overrides);
       if (tabNames.includes(draft.workspace)) workspace = draft.workspace;
@@ -3418,9 +3448,36 @@ async function main() {
   }
   const draft = resumeDraft();
   draw();
+  if (resetCluster)
+    flash("已按单节点模式关闭多节点和跨机时钟探测，请核对配置");
   if (draft?.scroll) $(workspace + "Panel").scrollTop = draft.scroll;
   if (ready() && draft?.detected?.scanning) scan();
+  if (ready() && Date.now() - stamp > 60000) renew();
+  const last = remembered();
+  if (last && !ready() && (!draft || [last, ""].includes(host()))) {
+    if (host() !== last) {
+      const next = clone(cfg);
+      next.host = last;
+      next.container_cfg.devices = [];
+      commit(next, { poolReset: true });
+      $("host").value = host();
+    }
+    connect();
+  }
   window.addEventListener("pagehide", saveDraft);
+  window.vapAgentDid = (name, { page_config } = {}) => {
+    if (page_config) {
+      commit(page_config);
+      flash("Agent 改了配置，可以撤销");
+    }
+    if (name === "test_machine") machineTestView.reload();
+  };
+  window.vapPage = () => ({
+    page: "环境配置",
+    connected: ready(),
+    config: custom() ? undefined : cfg,
+    cards: cards.map((c) => c.path || c.node).filter(Boolean),
+  });
   if (!window.vapDock) poll(generation);
 }
 main().catch((e) => {

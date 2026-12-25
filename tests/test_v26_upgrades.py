@@ -167,8 +167,9 @@ class TwoPassPipelineTests(unittest.TestCase):
 
         pipeline._run_workload()
 
-        self.assertEqual(len(events), 4)
-        clean, start, profiled, stop = events
+        self.assertEqual(len(events), 5)
+        warmup, clean, start, profiled, stop = events
+        self.assertIn("vllm_bench_warmup.log", warmup)
         self.assertIn("tee /app/VAP/log/vllm_bench.log", clean)
         self.assertIn("--num-prompts 1024", clean)
         self.assertEqual(start, "start")
@@ -181,6 +182,7 @@ class TwoPassPipelineTests(unittest.TestCase):
         runner = Mock()
         runner.network.http_status.side_effect = [200, 204]
         runner.process.run_shell.side_effect = [
+            CommandResult(0),
             CommandResult(0),
             RuntimeError("profiled bench crashed"),
         ]
@@ -315,7 +317,7 @@ class StreamContentionTests(unittest.TestCase):
         self.decode = self.result["phases"]["decode"]
 
     def test_exclusive_categories_still_sum_to_the_step(self) -> None:
-        self.assertEqual(len(CATEGORIES), 11)
+        self.assertEqual(len(CATEGORIES), 13)
         self.assertEqual(self.result["meta"]["categories"], list(CATEGORIES))
         self.assertEqual(self.decode["steps"], 4)
         for values in [
@@ -477,9 +479,13 @@ class SkillRunnerTests(unittest.TestCase):
         self.assertIn("outputs", json.loads(completed.stdout))
 
     def test_attribution_is_followed_by_sql_drill_down(self) -> None:
-        fake = Path(self.tmp.name) / "trace_processor"
-        fake.write_text("#!/bin/sh\necho sql-rows\n", encoding="utf-8")
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        if os.name == "nt":
+            fake = Path(self.tmp.name) / "trace_processor.cmd"
+            fake.write_text("@echo off\r\necho sql-rows\r\n", encoding="utf-8")
+        else:
+            fake = Path(self.tmp.name) / "trace_processor"
+            fake.write_text("#!/bin/sh\necho sql-rows\n", encoding="utf-8")
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         completed = run_runner(
             "--run-dir",
             str(self.run_dir),

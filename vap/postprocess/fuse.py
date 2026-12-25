@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from vap.postprocess.json_trace import iter_trace_events
+from vap.postprocess.phases import count_event
 
 GPU_CATEGORIES = {"kernel", "gpu_memcpy", "gpu_memset"}
 REMOVED_METADATA_NAMES = {
@@ -47,6 +48,8 @@ def load_trace(path: str | Path) -> dict[str, Any]:
 def fuse_traces(
     trace_files: Sequence[str | Path] | Mapping[int, str | Path],
     output_file: str | Path,
+    *,
+    phase_counts: dict[str, dict[str, int]] | None = None,
 ) -> str:
     """Stream rank traces into one gzip-compressed Perfetto JSON trace."""
     rank_to_path = _normalize_trace_files(trace_files)
@@ -63,7 +66,14 @@ def fuse_traces(
             pid_to_rank: dict[int, int] = {}
             gpu_pids: set[int] = set()
             for rank, path in rank_to_path.items():
+                counts = (
+                    phase_counts.setdefault(str(rank), {})
+                    if phase_counts is not None
+                    else None
+                )
                 for raw_event in iter_trace_events(path):
+                    if counts is not None:
+                        count_event(counts, raw_event)
                     event = _process_rank_event(
                         rank,
                         raw_event,

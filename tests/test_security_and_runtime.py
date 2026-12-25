@@ -96,7 +96,21 @@ def example_payload() -> dict:
     )
 
 
+def cluster_payload() -> dict:
+    payload = example_payload()
+    payload["distributed_cfg"].update(
+        enable=True, worker_nodes=["worker-a.example", "worker-b.example"]
+    )
+    return payload
+
+
 class ConfigSecurityTests(unittest.TestCase):
+    def test_default_is_single_node(self) -> None:
+        parsed = config.VAPConfig.model_validate(example_payload())
+        self.assertFalse(parsed.distributed_cfg.enable)
+        self.assertFalse(parsed.distributed_cfg.worker_nodes)
+        self.assertFalse(parsed.clock_probe_cfg.enabled)
+
     def test_cli_values_are_preserved_as_single_tokens(self) -> None:
         payload = example_payload()
         payload["profiler_cfg"]["profiler"] = "torch; touch /tmp/not-created"
@@ -161,7 +175,7 @@ class ConfigSecurityTests(unittest.TestCase):
         )
 
     def test_clock_probe_hardware_mode_does_not_require_static_phc_fields(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "hardware"
         payload["clock_probe_cfg"]["hardware_interface"] = None
@@ -195,7 +209,7 @@ class ConfigSecurityTests(unittest.TestCase):
         self.assertEqual(result["message"], "Clock probe is disabled")
 
     def test_clock_probe_hardware_check_blocks_unusable_nodes(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "hardware"
 
@@ -218,7 +232,7 @@ class ConfigSecurityTests(unittest.TestCase):
         self.assertEqual(result["warnings"], [])
 
     def test_clock_probe_hardware_unreadable_phc_still_passes(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "hardware"
 
@@ -249,7 +263,7 @@ class ConfigSecurityTests(unittest.TestCase):
         self.assertIn("not readable as this user", result["message"])
 
     def test_clock_probe_auto_mode_does_not_block_on_hardware_failure(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "auto"
 
@@ -641,7 +655,7 @@ class ServerAuthorizationTests(unittest.TestCase):
             self.assertIsNone(call.kwargs.get("hostname"))
 
     def test_worker_docker_timeout_does_not_block_validation(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
 
         def hang(image: str, hostname: str | None = None, **kwargs):
             time.sleep(5)
@@ -668,7 +682,7 @@ class ServerAuthorizationTests(unittest.TestCase):
         )
 
     def test_machine_checks_include_all_enabled_workers(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
 
         def machine_result(node: str, checks: list[dict]) -> dict:
             return {
@@ -716,6 +730,7 @@ class ServerAuthorizationTests(unittest.TestCase):
         finally:
             server_settings.RUN_START_LOCK.release()
 
+    @unittest.skipUnless(os.name == "posix", "local runs require Linux")
     def test_web_run_stays_bound_to_the_launched_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -734,7 +749,7 @@ class ServerAuthorizationTests(unittest.TestCase):
                 assigned = argv[argv.index("--web-run-name") + 1]
                 self.assertEqual(Path(snapshot["run_dir"]), root / assigned)
                 with (
-                    patch.object(main, "load_config"),
+                    patch.object(main, "load_config", return_value=Mock(host=None)),
                     patch.object(main, "setup_logging"),
                     patch.object(main, "TorchProfilingPipeline"),
                 ):
@@ -1025,7 +1040,12 @@ class FileBoundaryTests(unittest.TestCase):
             )
             secret = root / "secret.txt"
             secret.write_text("do-not-archive", encoding="utf-8")
-            (profile_dir / "secret-link").symlink_to(secret)
+            try:
+                (profile_dir / "secret-link").symlink_to(secret)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Windows symlink privilege unavailable")
+                raise
 
             with patch.object(server_settings, "LOGS_DIR", logs_dir):
                 _, content = server_artifacts.build_current_profile_archive(
@@ -1066,6 +1086,7 @@ class FileBoundaryTests(unittest.TestCase):
                     names,
                 )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
     def test_temp_config_is_private(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             temp_config_dir = Path(tmp) / "configs"
@@ -1078,6 +1099,7 @@ class FileBoundaryTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(temp_config_dir.stat().st_mode), 0o700)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
     def test_runtime_directories_are_private(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / ".vap"
@@ -1119,7 +1141,7 @@ class RuntimeAndCliTests(unittest.TestCase):
                 visualization_host="127.0.0.1",
             )
             with (
-                patch.object(main, "load_config", return_value=Mock()),
+                patch.object(main, "load_config", return_value=Mock(host=None)),
                 patch.object(main, "setup_logging", return_value=Mock()),
                 patch.object(main.signal, "signal", side_effect=register_handler),
                 patch.object(main, "TorchProfilingPipeline") as pipeline_class,
@@ -1152,7 +1174,7 @@ class RuntimeAndCliTests(unittest.TestCase):
                 config_path.write_text(json.dumps(payload), encoding="utf-8")
                 logs = Path(tmp) / "logs"
                 with (
-                    patch.object(main, "load_config", return_value=Mock()),
+                    patch.object(main, "load_config", return_value=Mock(host=None)),
                     patch.object(main, "setup_logging", return_value=Mock()),
                     patch.object(main, "TorchProfilingPipeline") as pipeline_class,
                 ):
@@ -1180,7 +1202,7 @@ class RuntimeAndCliTests(unittest.TestCase):
             )
             with (
                 patch.object(main, "datetime") as clock,
-                patch.object(main, "load_config"),
+                patch.object(main, "load_config", return_value=Mock(host=None)),
                 patch.object(main, "setup_logging"),
                 patch.object(main, "TorchProfilingPipeline") as pipeline,
             ):
@@ -1308,6 +1330,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         ray_module.kill.assert_called_once_with(coordinator, no_restart=True)
         ray_module.shutdown.assert_called_once()
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
     def test_server_recovers_recorded_orphan_process_group(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             record_path = Path(tmp) / "active-run.json"
@@ -1404,6 +1427,7 @@ class RuntimeAndCliTests(unittest.TestCase):
                     [("renderD129", 30 << 30)],
                 )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX flock GPU lease")
     def test_gpu_lease_conflict_disjoint_cards_and_partial_rollback(self) -> None:
         first, second = "/dev/dri/renderD9001", "/dev/dri/renderD9002"
         with torch_pipeline.gpu_lease([second]):
@@ -1415,6 +1439,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         with torch_pipeline.gpu_lease([first, second]) as holder:
             self.assertIsNone(holder.poll())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX flock GPU lease")
     def test_gpu_lease_released_on_worker_preflight_failure(self) -> None:
         parsed = Mock()
         parsed.container_cfg.devices = ["/dev/dri/renderD9003"]
@@ -1527,6 +1552,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline.master_runner.network.http_status.side_effect = [200, 204]
         pipeline.master_runner.process.run_shell.side_effect = [
             CommandResult(0),
+            CommandResult(0),
             RuntimeError("benchmark crashed"),
         ]
         pipeline.profiler = profiler_service.ProfilerLifecycle(
@@ -1592,11 +1618,16 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline._run_workload()
 
         pipeline.master_runner.network.http_status.assert_not_called()
-        pipeline.master_runner.process.run_shell.assert_called_once()
+        warmup, timed = [
+            call.args[0]
+            for call in pipeline.master_runner.process.run_shell.call_args_list
+        ]
+        self.assertIn("vllm_bench_warmup.log", warmup)
+        self.assertIn("vllm_bench.log", timed)
         self.assertFalse(pipeline.profiler.active)
 
     def test_clock_stop_does_not_mask_profiling_failure(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         parsed = config.VAPConfig.model_validate(payload)
         pipeline = torch_pipeline.TorchProfilingPipeline.__new__(
@@ -1633,7 +1664,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline.ptp4l.stop.assert_called_once()
 
     def test_ptp4l_starts_before_clock_probe(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "hardware"
         parsed = config.VAPConfig.model_validate(payload)
@@ -1717,7 +1748,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline.worker_runners[0].network.ensure_inventory.assert_called()
 
     def test_ptp4l_failure_does_not_abort_workload_when_not_required(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "hardware"
         payload["clock_probe_cfg"]["required"] = False
@@ -1773,7 +1804,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         pipeline.ptp4l.stop.assert_called_once()
 
     def test_clock_probe_start_and_stop_produce_session(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "software"
         payload["vllm_deploy_cfg"]["-tp"] = 1
@@ -1929,7 +1960,7 @@ class RuntimeAndCliTests(unittest.TestCase):
             )
 
     def test_failed_clock_session_skips_alignment_nccl_and_clc(self) -> None:
-        payload = example_payload()
+        payload = cluster_payload()
         payload["clock_probe_cfg"]["enabled"] = True
         payload["clock_probe_cfg"]["mode"] = "software"
         payload["clock_probe_cfg"]["required"] = True
@@ -2155,7 +2186,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         self.assertEqual(master_runner.files.directory_snapshot.call_count, 2)
 
     def test_ray_cluster_starts_head_and_workers(self) -> None:
-        parsed = config.VAPConfig.model_validate(example_payload())
+        parsed = config.VAPConfig.model_validate(cluster_payload())
         master_runner = Mock()
         master_runner.target.label = "local"
         master_runner.network.select_vllm_host_ip.return_value = "192.168.0.9"
@@ -2553,11 +2584,13 @@ class RuntimeAndCliTests(unittest.TestCase):
 
         pipeline._run_workload()
 
-        timed, start, profiled, stop = events
+        warmup, timed, start, profiled, stop = events
         self.assertEqual((start, stop), ("start_profile", "stop_profile"))
         self.assertIn("set -o pipefail", timed)
         self.assertIn("--save-detailed", timed)
         self.assertIn("tee /app/VAP/log/vllm_bench.log", timed)
+        self.assertIn("--seed 9", warmup)
+        self.assertNotIn("--save-result", warmup)
         self.assertIn("--seed 7", timed)
         self.assertIn("--seed 8", profiled)
         self.assertNotIn("--save-result", profiled)
@@ -2635,6 +2668,7 @@ class RuntimeAndCliTests(unittest.TestCase):
         )
         ensure_vap_home.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "Linux uninstall.sh wrapper")
     def test_uninstall_removes_legacy_managed_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -2678,6 +2712,7 @@ class RuntimeAndCliTests(unittest.TestCase):
             self.assertTrue((vap_home / "logs").exists())
             self.assertIn("Removed command:", result.stdout)
 
+    @unittest.skipUnless(os.name == "posix", "Linux uninstall.sh wrapper")
     def test_uninstall_preserves_unmanaged_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -2796,8 +2831,8 @@ class FrontendFallbackTests(unittest.TestCase):
 
 
 class TraceSkillSchemaTests(unittest.TestCase):
-    def test_default_agent_model_is_gpt_5_6_sol(self) -> None:
-        self.assertEqual(agent_runtime.DEFAULT_AGENT_MODEL, "gpt-5.6-sol")
+    def test_default_agent_model_is_gpt_6_luna(self) -> None:
+        self.assertEqual(agent_runtime.DEFAULT_AGENT_MODEL, "gpt-6-luna")
 
     def test_registered_query_enum_matches_skill_queries(self) -> None:
         runtime = agent_runtime.VAPAgentRuntime()

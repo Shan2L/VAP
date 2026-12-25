@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from vap.agent import workbench
 from vap.agent.analysis import (
     inspect_latest_trace,
     load_skill_queries,
@@ -12,7 +13,7 @@ from vap.agent.analysis import (
     run_torchprofiler_skill,
     torchprofiler_skill_workflows,
 )
-from vap.agent.runtime import AgentTool, VAPAgentRuntime
+from vap.agent.runtime import PAGE, AgentTool, VAPAgentRuntime
 from vap.server import settings
 from vap.server.analysis import (
     LAYOUT_TOOL_PARAMETERS,
@@ -21,7 +22,7 @@ from vap.server.analysis import (
     list_profile_runs,
     read_log_tail,
 )
-from vap.server.artifacts import current_config_payload, save_temp_config
+from vap.server.artifacts import save_temp_config
 from vap.server.checks import check_config_ports, check_config_resources
 from vap.server.investigation import investigate_kernel
 from vap.server.state import get_run_state_snapshot, start_vap_run, stop_vap_run
@@ -45,8 +46,9 @@ def get_agent_status_payload() -> dict[str, Any]:
 
 def start_agent_run(args: dict[str, Any]) -> dict[str, Any]:
     payload = args.get("config")
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) and not isinstance(PAGE.get().get("config"), dict):
         return start_vap_run()
+    payload = workbench.chosen_config(args)
 
     validation = validate_config_payload(payload)
     if not validation["valid"]:
@@ -63,13 +65,14 @@ def run_status_for_agent() -> dict[str, Any]:
 
 
 def register_vap_agent_tools(runtime: VAPAgentRuntime) -> None:
+    workbench.register(runtime)
     runtime.register_tool(
         AgentTool(
             name="get_config",
-            description="Read the saved VAP config payload.",
+            description="Read the config of the user's page, or the saved one when the page has none.",
             safety="read_only",
             parameters=object_schema(),
-            handler=lambda args: {"config": current_config_payload()},
+            handler=lambda args: {"config": workbench.hide(workbench.page_config())},
         )
     )
     runtime.register_tool(
@@ -106,12 +109,10 @@ def register_vap_agent_tools(runtime: VAPAgentRuntime) -> None:
     runtime.register_tool(
         AgentTool(
             name="validate_config",
-            description="Validate a VAP config payload. If config is omitted, validate the saved config.",
+            description="Validate a VAP config payload. If config is omitted, validate the one on the user's page.",
             safety="safe",
             parameters=object_schema({"config": {"type": "object"}}),
-            handler=lambda args: validate_config_payload(
-                args.get("config") or current_config_payload()
-            ),
+            handler=lambda args: validate_config_payload(workbench.chosen_config(args)),
         )
     )
     runtime.register_tool(
@@ -120,9 +121,7 @@ def register_vap_agent_tools(runtime: VAPAgentRuntime) -> None:
             description="Check local VAP service ports. If config is omitted, use the saved config.",
             safety="safe",
             parameters=object_schema({"config": {"type": "object"}}),
-            handler=lambda args: check_config_ports(
-                args.get("config") or current_config_payload()
-            ),
+            handler=lambda args: check_config_ports(workbench.chosen_config(args)),
         )
     )
     runtime.register_tool(
@@ -131,9 +130,7 @@ def register_vap_agent_tools(runtime: VAPAgentRuntime) -> None:
             description="Check model paths, Docker image, devices, and mount sources.",
             safety="safe",
             parameters=object_schema({"config": {"type": "object"}}),
-            handler=lambda args: check_config_resources(
-                args.get("config") or current_config_payload()
-            ),
+            handler=lambda args: check_config_resources(workbench.chosen_config(args)),
         )
     )
     runtime.register_tool(
@@ -249,6 +246,7 @@ def register_vap_agent_tools(runtime: VAPAgentRuntime) -> None:
             safety="requires_approval",
             parameters=object_schema({"config": {"type": "object"}}),
             handler=start_agent_run,
+            plan=workbench.run_plan,
         )
     )
     runtime.register_tool(

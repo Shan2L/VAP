@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="/public/language.js"></script>
+  <title>VAP · 并行配置推荐</title>
+  <link rel="stylesheet" href="/public/launch.css" />
+  <link rel="stylesheet" href="/public/shell.css" />
+  <link rel="stylesheet" href="/public/plan.css" />
+  <body class="vapFabric planPage">
+    <header class="vapBar"><script src="/public/nav.js"></script></header>
+    <main>
+      <div class="bar">
+        <div class="planHead">
+          <div class="line"><button id="back" class="mini" hidden>‹ 换一个</button><h1 id="title">并行配置推荐</h1></div>
+          <div class="under"><span id="about"></span><span id="message" role="status">正在读取…</span></div>
+        </div>
+        <label id="scope" class="ml" hidden>对比范围<select id="group"></select></label>
+        <div class="switchMode viewSwitch" id="subview" hidden><a id="toBatch">实验清单</a><span aria-current="page">推荐分析</span></div>
+        <a class="btn" id="edit" hidden>追加实验</a><a class="btn go" id="make" href="/public/batch.html?new=1" hidden>新建 Collection</a>
+      </div>
+      <div id="picker" hidden></div>
+      <form id="goal" hidden>
+        <strong>服务目标</strong>
+        <label>首 Token ≤<input id="ttft_s" type="number" min="0" step="any" value="10" placeholder="不限" />秒</label>
+        <label>每 Token ≤<input id="tpot_ms" type="number" min="0" step="any" value="100" placeholder="不限" />毫秒</label>
+        <div class="level" title="多少请求要同时守住两项延迟。P99 只由最慢的几个请求决定，请求少时波动很大。">按<div class="switchMode" id="percentile" role="group" aria-label="多少请求要达标"><button type="button" data-share="50">P50</button><button type="button" data-share="90">P90</button><button type="button" data-share="99">P99</button></div></div>
+        <input id="share" type="number" min="1" max="100" step="any" value="90" hidden />
+        <label>最多用<input id="gpus" type="number" min="1" step="1" placeholder="不限" />张卡</label>
+        <div class="presets" id="presets" role="group" aria-label="常用场景"><button type="button" data-preset="1.5,35" title="首 Token ≤ 1.5 秒，每 Token ≤ 35 毫秒">实时对话</button><button type="button" data-preset="0.8,20" title="首 Token ≤ 0.8 秒，每 Token ≤ 20 毫秒">代码补全</button><button type="button" data-preset="15,100" title="首 Token ≤ 15 秒，每 Token ≤ 100 毫秒">批处理</button></div>
+        <div class="switchMode ml" id="basis" role="group" aria-label="比较什么"><button type="button" data-card="1" title="同样多的卡，谁能接更多请求">每卡吞吐</button><button type="button" data-card="" title="不管用了几张卡，谁的总吞吐最高">总吞吐</button></div>
+        <button type="button" class="link" id="defaults">恢复默认</button>
+      </form>
+      <div id="answer" hidden>
+        <section id="chart"><div class="line"><div class="switchMode" id="view" role="group" aria-label="看哪张图"><button type="button" data-view="map">选择地图</button><button type="button" data-view="front">前沿图</button></div><small class="ml" id="hint"></small></div><div id="map"></div><div id="frontier" hidden></div></section>
+        <section id="verdict" aria-live="polite"></section>
+        <section id="detail"><div class="planScroll"><table id="points"></table></div></section>
+      </div>
+    </main>
+    <script src="/public/console.js"></script>
+    <script src="/public/agent-dock.js"></script>
+    <script src="/public/choice-map.js"></script>
+    <script src="/public/frontier.js"></script>
+    <script src="/public/recommend.js"></script>
+  </body>
+</html>

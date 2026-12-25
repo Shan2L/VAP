@@ -13,7 +13,9 @@ from .core import (
 )
 from .core import fit_affine as _fit_affine_values
 from .core import percentile as _percentile
-from .core import select_candidate
+from .core import (
+    select_candidate,
+)
 from .core import split_train_validation as _split_train_validation
 
 
@@ -656,23 +658,3 @@ class CompiledClockModel:  # pylint: disable=too-few-public-methods
             round(local_realtime_ns + offset_ns),
             float(segment.get("uncertainty_us", 0.0)),
         )
-
-
-def apply_clock_model(
-    local_timestamp_ns: int,
-    model: dict[str, Any],
-    *,
-    local_monotonic_ns: int,
-    allow_failed_segment: bool = False,
-) -> int:
-    """Convert a source timestamp to the reference clock domain.
-
-    ``local_monotonic_ns`` explicitly selects the segment and evaluates drift;
-    callers must never substitute a timestamp from another clock domain.
-    """
-    aligned_ns, _uncertainty_us = CompiledClockModel(model).align_realtime_ns(
-        local_timestamp_ns,
-        local_monotonic_ns,
-        allow_failed_segment=allow_failed_segment,
-    )
-    return aligned_ns

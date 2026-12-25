@@ -17,9 +17,12 @@ dependencies = [
 [tool.setuptools.packages.find]
 include = ["vap*"]
 
+[tool.setuptools.package-data]
+"vap.remote" = ["bench/*"]
+
 [tool.setuptools.data-files]
 "share/vap" = ["example-config.json", "uninstall.sh"]
-"share/vap/public" = ["public/index.html", "public/launch.html", "public/launch.js", "public/launch.css", "public/favicon.svg", "public/workspace.html", "public/workspace.css", "public/workspace.js", "public/library.js", "public/scaling.js", "public/decisions.js", "public/events.js", "public/diagnostics.js", "public/critical.js", "public/kernel-gap.js", "public/shell.css", "public/console.js"]
+"share/vap/public" = ["public/*"]
 "share/vap/skills/TorchProfilerTraceSkill" = [
     "skills/TorchProfilerTraceSkill/LICENSE",
     "skills/TorchProfilerTraceSkill/NOTICE.md",
@@ -42,6 +45,7 @@ docs = [
 
 [project.scripts]
 vap = "vap.cli:main"
+vap-askpass = "vap.remote.askpass:main"
 
 [tool.black]
 target-version = ["py312"]

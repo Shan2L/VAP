@@ -23,6 +23,7 @@ LOGS_DIR = VAP_LOGS_DIR
 TEMP_CONFIG_DIR = VAP_TEMP_CONFIG_DIR
 DEFAULT_SERVER_HOST = "0.0.0.0"
 SERVER_BIND_HOST = DEFAULT_SERVER_HOST
+SERVER_TLS = False
 SERVER_SESSION_ID = uuid.uuid4().hex
 SERVER_AUTH_TOKEN = secrets.token_urlsafe(32)
 SERVER_COOKIE_NAME = f"vap_session_{SERVER_SESSION_ID[:12]}"
@@ -43,6 +44,7 @@ RUN_STATE: dict[str, Any] = {
     "ended_at": None,
     "run_dir": None,
     "config_path": None,
+    "host": None,
     "output": "",
     "stop_requested": False,
 }

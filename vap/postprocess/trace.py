@@ -10,6 +10,7 @@ from vap.config import VAPConfig
 
 logger = logging.getLogger("VAP")
 RANK_PATTERN = re.compile(r"(?:^|_)rank-?(?P<rank>\d+)(?=[._-]|$)")
+REPLICA_PATTERN = re.compile(r"(?:^|_)dp(?P<dp>\d+)(?=_)")
 
 
 def safe_filename_part(value: str) -> str:
@@ -18,11 +19,16 @@ def safe_filename_part(value: str) -> str:
     ).strip("_")
 
 
-def trace_rank(path: str | Path) -> int:
-    matches = RANK_PATTERN.findall(Path(path).name)
+def trace_rank(path: str | Path, replica: int = 0) -> int:
+    """Rank in the file name. vLLM counts it inside each data-parallel replica, so the
+    number of cards of one replica makes it unique in the run."""
+    name = Path(path).name
+    matches = RANK_PATTERN.findall(name)
     if len(matches) != 1:
         raise ValueError(f"Trace filename must contain exactly one rank: {path}")
-    return int(matches[0])
+    rank = int(matches[0])
+    own = REPLICA_PATTERN.search(name)
+    return rank + int(own["dp"]) * replica if own and rank < replica else rank
 
 
 def merged_trace_output_file(profile_dir: str, config: VAPConfig) -> str:
@@ -95,6 +101,14 @@ def select_profile_trace(
     if not candidates:
         raise ValueError(f"No supported trace file found under {profile_dir}")
     return candidates[0]
+
+
+def find_merged_trace(profile_dir: str | Path) -> Path | None:
+    """The one file with every rank, when the run has one."""
+    for path in profile_trace_candidates(profile_dir)[:1]:
+        if "merged_trace" in path.name.lower() or "merge_trace" in path.name.lower():
+            return path
+    return None
 
 
 def find_perfetto_trace(profile_dir: str) -> str | None:

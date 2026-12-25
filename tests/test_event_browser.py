@@ -144,6 +144,11 @@ class EventBrowserTests(unittest.TestCase):
                 self.query(**opts)
         outside = self.logs / "outside.json"
         self.path.rename(outside)
-        self.path.symlink_to(outside)
+        try:
+            self.path.symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows symlink privilege unavailable")
+            raise
         with self.assertRaisesRegex(ValueError, "outside"):
             self.query()

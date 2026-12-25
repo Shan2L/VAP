@@ -16,6 +16,8 @@ const criticalView = (() => {
   const types = {
     gemm: "GEMM",
     attention: "Attention",
+    moe: "MoE",
+    linear: "线性注意力",
     other: "其他计算",
     memcpy: "内存复制",
     overlap: "重叠",
@@ -41,10 +43,9 @@ const criticalView = (() => {
       : "GPU 结束";
   const graph = () => D.timeline?.[state.side]?.critical;
   const highlight = (d) => (d > 0 ? "#ffb172" : "#70e5cd");
-  function focus(r, cite = false) {
+  function focus(r) {
     viewDefault = r;
-    if (cite) pick(r);
-    else if (!chat) inspect(r);
+    inspect(r);
   }
   const snapshot = () => ({ pathState: { ...state } });
   function breakdown() {
@@ -66,7 +67,7 @@ const criticalView = (() => {
       items.push({ key: "residual", delta: residual });
     return { items, delta };
   }
-  function waterfall(cite) {
+  function waterfall() {
     const { items, delta } = breakdown();
     let total = 0;
     const levels = items.map((x) => {
@@ -133,7 +134,7 @@ ${comms
       (el) =>
         (el.onclick = () => {
           state.key = items[+el.dataset.bar].key;
-          waterfall(true);
+          waterfall();
           $("cpBody")
             .querySelector("[aria-pressed=true]")
             ?.focus({ preventScroll: true });
@@ -154,10 +155,6 @@ ${comms
             "按频次乘以平均时长估算，可能与计算重叠。",
             snapshot(),
           );
-          if (chat) {
-            pick(ev);
-            return;
-          }
           const g = graph();
           const ids = g?.nodes
             ?.map((n, i) => ({ n, i }))
@@ -228,7 +225,7 @@ ${comms
         (btn) =>
           (btn.onclick = () => {
             const x = ranks[+btn.dataset.evidence];
-            pick(
+            inspect(
               record(
                 tp(x.side) + " · R" + x.rank,
                 types[selected.key] || selected.key,
@@ -280,7 +277,7 @@ ${comms
                 "原始时间包含重叠。名称相同不能保证工作量相同。",
                 { ...snapshot(), jump: 4 },
               );
-              pick(ev);
+              inspect(ev);
             }),
         );
         div.prepend(list);
@@ -312,7 +309,6 @@ ${comms
           tint: highlight(selected.delta),
         },
       ),
-      cite,
     );
   }
   const spread = (g, n) =>
@@ -488,7 +484,7 @@ ${comms
     return result;
   }
 
-  function path(cite = false) {
+  function path() {
     const g = graph(),
       side = state.side,
       body = $("cpBody"),
@@ -504,10 +500,8 @@ ${comms
         openTab(5);
       };
       viewDefault = null;
-      if (!chat) {
-        chosen = null;
-        $("inspect").textContent = "当前报告无法计算事件余量或模拟加速。";
-      }
+      chosen = null;
+      $("inspect").textContent = "当前报告无法计算事件余量或模拟加速。";
       return;
     }
     const { nodes, edges, summary: m } = g;
@@ -581,7 +575,7 @@ ${strip(g, e)}<div class="cpNav"><b>R${e.rank}</b><select id="cpEvent" aria-labe
 ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value="one">单次调用</option><option value="rank">本 Rank 同名</option><option value="all">全部 Rank 同名</option></select>耗时缩短 <input id="cpCut" type="range" min="0" max="100" step="5" value="${state.reduce}"><b id="cpPct"></b></label><output id="cpResult"></output><div id="cpPropagation"></div><div id="cpFlow" title="点击同步点后将以新位置重新试算"></div>` : "请选取计算或复制事件进行模拟。"}</div>
 <details class="cpHint"><summary>模型假设与覆盖 · ${m.events} 个事件 · ${m.inferred}/${m.joins} 个通信组由拓扑推断</summary>${notes} 同名范围按完整 Kernel 名称和类别匹配，可能包含不同工作量。试算仅覆盖代表步，点击传播链会改用新位置重新试算。${m.max_wait_difference_us != null ? "模型等待与组内时长差的最大偏差 " + us(m.max_wait_difference_us) + "。" : ""} 已跳过 ${m.skipped} 个不完整事件，${m.fixed_comm} 个其它通信按原时长保留。上方短柱高度表示各同步点最长等待，绿色标出关键路径。余量为零时仍可能有多条等长路径。</details>`;
 
-    function update(attach = false) {
+    function update() {
       const rows = [
         ["同步位置", title],
         ["最晚成员", slow],
@@ -699,13 +693,13 @@ ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value
         notes,
         { ...snapshot(), s: side, rank: e.rank, eventID: ev?.[0] ?? e.comm },
       );
-      focus(r, attach);
+      focus(r);
       return r;
     }
-    let current = update(cite);
+    let current = update();
     function move(i) {
       selectNode(g, +i);
-      path(true);
+      path();
     }
     body
       .querySelectorAll("[data-sync]")
@@ -720,12 +714,12 @@ ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value
           const next = +b.dataset.edge;
           state.event = correspondingSlot(g, e, state.event, g, edges[next]);
           state.edge = next;
-          path(true);
+          path();
         }),
     );
     $("cpEvent").onchange = (el) => {
       state.event = +el.target.value;
-      path(true);
+      path();
       $("cpEvent").focus({ preventScroll: true });
     };
     $("cpSource").onclick = () => eventBrowser.open(current);
@@ -742,7 +736,7 @@ ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value
       (btn) =>
         (btn.onclick = () => {
           state.event = +btn.dataset.slot;
-          path(true);
+          path();
         }),
     );
     const map = body.querySelector(".cpMap");
@@ -756,14 +750,11 @@ ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value
       $("cpScope").value = state.scope;
       $("cpScope").onchange = (el) => {
         state.scope = el.target.value;
-        current = update(true);
+        current = update();
       };
       $("cpCut").oninput = (el) => {
         state.reduce = +el.target.value;
         current = update();
-      };
-      $("cpCut").onchange = () => {
-        if (chat) addRef(current);
       };
     }
   }
@@ -801,7 +792,7 @@ ${compute ? `<label><select id="cpScope" aria-label="模拟范围"><option value
       ? "代表步模型 · 选择同步点 → Rank → 同流事件 · 白线显示试算到达时刻 · 点击传播链重新选点"
       : "按 B − A 分解 · 橙色增加，绿色减少 · 点击条形查看细分";
     if (state.mode) path();
-    else waterfall(false);
+    else waterfall();
   }
   if (typeof module !== "undefined" && module.exports)
     module.exports = { replay, propagation, correspondingSlot };

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VAP · 实验启动</title>
+  <script src="/public/language.js"></script>
+  <title>VAP · 控制台</title>
   <link rel="icon" type="image/svg+xml" href="/public/favicon.svg" />
   <script>
     (() => {
@@ -1852,6 +1853,7 @@
       margin: 0;
       font-size: 14px;
       font-weight: 600;
+      white-space: nowrap;
     }
 
     .agent-status {
@@ -1925,25 +1927,27 @@
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
-      padding: 10px 16px;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
+      background: rgba(8, 14, 24, 0.45);
     }
 
     .agent-template {
-      min-height: 28px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 4px 10px;
-      background: var(--surface-2);
+      min-height: 27px;
+      border: 1px solid rgba(148, 188, 232, 0.14);
+      border-radius: 999px;
+      padding: 3px 11px;
+      background: rgba(20, 33, 52, 0.62);
       box-shadow: none;
       color: var(--text-2);
       font-size: 12px;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
 
     .agent-template:hover:not(:disabled) {
-      border-color: var(--border-strong);
-      background: var(--surface-3);
-      color: var(--text);
+      border-color: rgba(107, 225, 200, 0.45);
+      background: rgba(22, 58, 64, 0.65);
+      color: #e6fff9;
     }
 
     .agent-messages-wrap {
@@ -2253,21 +2257,74 @@
     }
 
     .agent-compose {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: end;
-      gap: 8px;
-      padding: 12px 16px;
-      border-top: 1px solid var(--border);
-      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 8px 12px 12px;
+      padding: 8px 10px 8px 12px;
+      border: 1px solid rgba(148, 188, 232, 0.16);
+      border-radius: 12px;
+      background: #08101c;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 6px 20px rgba(2, 6, 15, 0.35);
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
     }
 
-    .agent-input {
-      min-height: 72px;
+    .agent-compose:focus-within {
+      border-color: rgba(107, 225, 200, 0.55);
+      box-shadow: 0 0 0 3px rgba(107, 225, 200, 0.12), 0 8px 24px rgba(2, 6, 15, 0.45);
+    }
+
+    .agent-compose-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .agent-context {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11.5px;
+      color: #8eb2d8;
+    }
+
+    .agent-context::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 6px;
+      vertical-align: middle;
+      border-radius: 50%;
+      background: #6be1c8;
+      box-shadow: 0 0 6px rgba(107, 225, 200, 0.65);
+    }
+
+    .agent-compose .agent-input {
+      min-height: 54px;
       max-height: 180px;
       resize: vertical;
-      padding: 9px 10px;
+      padding: 2px 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
       line-height: 1.5;
+    }
+
+    .agent-compose .agent-input:focus {
+      border-color: transparent;
+      box-shadow: none;
+      outline: none;
+    }
+
+    .agent-compose #agent-send {
+      min-height: 30px;
+      padding: 0 12px;
+      margin-left: auto;
+      border-radius: 8px;
+      font-size: 12px;
     }
 
     .log-panel {
@@ -2867,14 +2924,7 @@
 </head>
 <body class="vapControl">
   <div id="launchShell">
-    <header class="vapBar">
-      <a class="logo" href="/" aria-label="VAP"><svg viewBox="0 0 36 28" aria-hidden="true"><path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6be1c8"/><path d="M13 2h10l-5 9z" fill="#fff"/></svg>VAP</a>
-      <a class="nav" href="/">实验启动</a>
-      <a class="nav" href="/public/workspace.html?view=scaling">扩展诊断</a>
-      <a class="nav" href="/public/workspace.html">性能分析</a>
-      <a class="nav" href="/public/workspace.html?view=runs">实验记录</a>
-      <a class="nav toolNav" href="/public/index.html#console" title="运行、部署和压测日志"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="1.5" y="3" width="17" height="14" rx="3"/><path d="m5 7 3 3-3 3m5 0h4"/></svg>控制台</a>
-<a class="nav toolNav" href="/public/index.html#agent" title="打开 VAP Agent 对话"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M8.5 2q1 7 7.5 8-6.5 1-7.5 8Q7.5 11 1 10q6.5-1 7.5-8ZM16 1v5m-2.5-2.5h5"/></svg>Agent</a>
+    <header class="vapBar"><script src="/public/nav.js"></script>
       <button class="theme-toggle ml" id="btn-theme" type="button" aria-label="Toggle theme" aria-pressed="false" title="Switch theme">
         <span class="theme-icon sun-icon" aria-hidden="true">☀</span>
         <span class="theme-icon moon-icon" aria-hidden="true">☾</span>
@@ -2889,7 +2939,7 @@
       <button id="btn-save" type="button"><span class="button-icon" aria-hidden="true">⇩</span>导出配置</button>
       <button class="primary" id="btn-run" type="button"><span class="button-icon" aria-hidden="true">▶</span>启动实验</button>
       <button class="danger" id="btn-stop" type="button" disabled><span class="button-icon" aria-hidden="true">■</span>停止</button>
-      <a href="/public/workspace.html?view=runs" id="reviewRun">实验记录 ↗</a>
+      <a href="/public/workspace.html" id="reviewRun">Trace 分析 ↗</a>
       <button id="btn-tensorboard" type="button" disabled><span class="button-icon" aria-hidden="true">▣</span>TensorBoard</button>
       <button id="btn-perfetto" type="button" disabled><span class="button-icon" aria-hidden="true">◫</span>Perfetto</button>
       <button id="btn-profile-download" title="Download Profile Archive" type="button" disabled><span class="button-icon" aria-hidden="true">⇩</span>下载 Trace</button>
@@ -3023,11 +3073,13 @@
           <div class="agent-head">
             <div>
               <h2>VAP Agent</h2>
-              <p class="hint" style="margin:4px 0 0">询问实验配置、运行日志或性能分析结果。</p>
+              <p class="hint" style="margin:4px 0 0">能看到当前页面，可以查机器、设计和运行实验、分析结果。启动前都会先问你。</p>
             </div>
             <div class="agent-head-actions">
               <button class="small" id="agent-clear" type="button"><span class="button-icon" aria-hidden="true">×</span>清空对话</button>
               <span class="agent-status" id="agent-status">检测中</span>
+              <button class="small" id="agent-wide" type="button" aria-label="放大或还原" title="放大或还原" hidden>⤢</button>
+              <button class="small" id="agent-close" type="button" aria-label="关闭 Agent" title="关闭" hidden>×</button>
             </div>
           </div>
           <div class="agent-body">
@@ -3040,21 +3092,25 @@
               </div>
             </div>
             <div class="agent-chat" id="agent-chat">
-              <div class="agent-templates" aria-label="Profiling templates">
-                <button class="agent-template" type="button" data-agent-template="new-profile">New profiling run</button>
-                <button class="agent-template" type="button" data-agent-template="refine-config">Refine current config</button>
-                <button class="agent-template" type="button" data-agent-template="analyze-logs">Analyze latest logs</button>
-                <button class="agent-template" type="button" data-agent-template="analyze-trace">Analyze latest trace</button>
-                <button class="agent-template" type="button" data-agent-template="compare-runs">Compare two runs</button>
-                <button class="agent-template" type="button" data-agent-template="validate-run">Validate and run</button>
+              <div class="agent-templates" aria-label="常用问题">
+                <button class="agent-template" type="button" data-agent-template="machine">看机器状态</button>
+                <button class="agent-template" type="button" data-agent-template="config">检查当前配置</button>
+                <button class="agent-template" type="button" data-agent-template="batch">分析这批实验</button>
+                <button class="agent-template" type="button" data-agent-template="plan">设计一批实验</button>
+                <button class="agent-template" type="button" data-agent-template="layout">推荐部署配置</button>
+                <button class="agent-template" type="button" data-agent-template="trace">分析 Trace</button>
               </div>
               <div class="agent-messages-wrap">
                 <div class="agent-messages" id="agent-messages"></div>
-                <button class="agent-scroll-bottom" id="agent-scroll-bottom" type="button" aria-label="Scroll to latest message"><span class="button-icon" aria-hidden="true">↓</span></button>
+                <button class="agent-scroll-bottom" id="agent-scroll-bottom" type="button" aria-label="回到最新消息"><span class="button-icon" aria-hidden="true">↓</span></button>
               </div>
+              <div id="agent-evidence" hidden></div>
               <div class="agent-compose">
-                <textarea class="agent-input" id="agent-input" placeholder="输入你的问题…" rows="3"></textarea>
-                <button class="primary" id="agent-send" type="button"><span class="button-icon" aria-hidden="true">▶</span>发送</button>
+                <textarea class="agent-input" id="agent-input" placeholder="输入你的问题…" rows="2"></textarea>
+                <div class="agent-compose-foot">
+                  <span class="agent-context" id="agent-context" hidden></span>
+                  <button class="primary" id="agent-send" type="button"><span class="button-icon" aria-hidden="true">▶</span>发送</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3396,12 +3452,12 @@
     const AGENT_CONVERSATION_KEY = "vap-agent-conversation";
     const WORKSPACE_TAB_KEY = "vap-workspace-tab";
     const AGENT_TEMPLATE_PROMPTS = {
-      "new-profile": "I want to start a new vLLM profiling run. Please guide me step by step. First, ask me what model I want to profile.",
-      "refine-config": "Please inspect the current VAP config and guide me through refining it for vLLM profiling.",
-      "analyze-logs": "Please inspect the latest VAP run status and logs, then explain what happened and what to do next.",
-      "analyze-trace": "Use the TorchProfilerTraceSkill workflow to analyze the latest vLLM trace. Call run_torchprofiler_skill with workflow=full_report and preferred_name=merged_trace. Produce a concise report with evidence, bottleneck hypotheses, Perfetto/TensorBoard inspection steps, and optimization suggestions. Do not request raw trace content.",
-      "compare-runs": "List the recent profiling runs with list_profile_runs, ask me which two runs to compare if it is not obvious, then call compare_runs and explain which layers, kernels and collectives changed and whether the change is beyond step-to-step noise.",
-      "validate-run": "Please validate the current config, check ports and resources, summarize the final profiling plan, and ask for approval before running.",
+      "machine": "看一下当前机器和选中的卡：有没有异常，哪张卡或哪条链路偏慢，对实验有什么影响。没测过就告诉我要测什么。",
+      "config": "检查当前页面上的配置，指出会失败或明显不合理的地方，并说明怎么改。",
+      "batch": "看当前的批量实验（没有打开的就看最近一个 Collection）：哪条最好，失败的是什么原因，还缺哪几条实验才能下结论。",
+      "plan": "根据当前配置，设计一批批量实验来找最好的并发和并行方式。先用中文说明每条要回答什么问题，再请我批准运行。",
+      "layout": "按首 Token 10 秒、每 Token 100 毫秒、90% 请求达标，看看有哪些 Collection，在测过的配置里推荐哪个？只说测过的，并说明还缺什么。",
+      "trace": "分析当前页面选中的运行，没有选中就用最近一次有 Trace 的运行。说清时间主要花在哪里、证据是什么、先改什么。",
     };
     const LAYOUT_RATIO_VERSION = "2";
     const DEFAULT_CONFIG_RATIO = 2 / 3;
@@ -3565,7 +3621,7 @@
     function restoreWorkspaceTab() {
       localStorage.removeItem(WORKSPACE_TAB_KEY);
       const key = location.hash.slice(1);
-      const page = key === "analysis-draft" ? "agent" :
+      const page =
         ["agent", "console", "config", "analysis"].includes(key) ? key : "config";
       document.body.dataset.page = page;
       document.title = "VAP · " + ({agent:"Agent", console:"控制台", config:"配置", analysis:"报告"})[page];
@@ -3590,7 +3646,7 @@
 
     async function loadAgentStatus() {
       const response = await fetch("/api/agent/status");
-      const data = await readJsonResponse(response, "Failed to read agent status");
+      const data = await readJsonResponse(response, "读不到 Agent 状态");
       if (!response.ok) throw new Error(data.message || "Failed to read agent status");
       syncAgentServerSession(data.server_session_id);
       const sourceLabel = data.key_source === "env" ? "已启用 · 环境变量" : data.key_source === "memory" ? "已启用" : "待启用";
@@ -3598,7 +3654,7 @@
       if (data.unlocked && agentMessages.length === 0) {
         addAgentMessage(
           "assistant",
-          `Agent is ready for vLLM profiling. What model do you want to profile first? Model: ${data.model || "configured model"}`,
+          `可以开始了，使用模型 ${data.model || ""}。`,
           { local: true },
         );
       }
@@ -3607,11 +3663,11 @@
     async function unlockAgent() {
       const subscriptionKey = agentKeyInput.value.trim();
       if (!subscriptionKey) {
-        showToast("Enter a subscription key first", "error");
+        showToast("请先输入订阅密钥", "error");
         return;
       }
       agentUnlockButton.disabled = true;
-      agentUnlockButton.innerHTML = '<span class="button-icon" aria-hidden="true">…</span>Validating';
+      agentUnlockButton.innerHTML = '<span class="button-icon" aria-hidden="true">…</span>正在验证';
       try {
         const response = await fetch("/api/agent/unlock", {
           method: "POST",
@@ -3625,13 +3681,13 @@
         setAgentUnlocked(true, "已启用");
         addAgentMessage(
           "assistant",
-          `Agent unlocked. What model do you want to profile first? Model: ${data.model || "configured model"}`,
+          `可以开始了，使用模型 ${data.model || ""}。`,
           { local: true },
         );
-        showToast("Agent unlocked");
+        showToast("Agent 已启用");
       } finally {
         agentUnlockButton.disabled = false;
-        agentUnlockButton.innerHTML = '<span class="button-icon" aria-hidden="true">✓</span>Validate & Unlock';
+        agentUnlockButton.innerHTML = '<span class="button-icon" aria-hidden="true">✓</span>验证并启用';
       }
     }
 
@@ -3642,6 +3698,7 @@
         content,
         local: Boolean(options.local),
         approval: options.approval || null,
+        plan: options.approval?.plan || null,
         artifact: options.artifact || null,
       };
       agentMessages.push(message);
@@ -3723,8 +3780,8 @@
         addAgentMessage(
           "assistant",
           [
-            "Previous Agent request was interrupted by a page refresh or navigation.",
-            prompt ? `You can resend it if needed:\n\n> ${prompt}` : "You can send the request again if needed.",
+            "上一次提问因为页面刷新或切换中断了。",
+            prompt ? `需要的话可以重发：\n\n> ${prompt}` : "需要的话可以重发。",
           ].join("\n\n"),
           { local: true },
         );
@@ -3734,7 +3791,7 @@
         clearAgentPendingRequest();
         agentSendButton.disabled = Boolean(pendingAgentApproval);
         agentInput.disabled = Boolean(pendingAgentApproval);
-        agentSendButton.innerHTML = '<span class="button-icon" aria-hidden="true">▶</span>Send';
+        agentSendButton.innerHTML = '<span class="button-icon" aria-hidden="true">▶</span>发送';
       }
     }
 
@@ -3902,7 +3959,7 @@
           const group = document.createElement("details");
           group.className = "agent-tool-group";
           const summary = document.createElement("summary");
-          summary.textContent = `Tools · ${toolMessages.length} step${toolMessages.length > 1 ? "s" : ""}`;
+          summary.textContent = `查了 ${toolMessages.length} 步`;
           const body = document.createElement("div");
           body.className = "agent-tool-group-body";
           toolMessages.forEach((toolMessage) => {
@@ -3924,7 +3981,7 @@
         item.className = `agent-message ${message.role}`;
         const role = document.createElement("span");
         role.className = "agent-role";
-        role.textContent = message.role;
+        role.textContent = { user: "你", approval: "待批准" }[message.role] || "Agent";
         const content = document.createElement("span");
         content.className = "agent-markdown";
         if (message.role === "tool") {
@@ -3934,20 +3991,28 @@
         }
         item.appendChild(role);
         item.appendChild(content);
+        if (Array.isArray(message.plan)) {
+          const plan = document.createElement("dl");
+          plan.className = "agent-plan";
+          for (const [name, text] of message.plan) {
+            plan.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: text }));
+          }
+          item.appendChild(plan);
+        }
         if (message.approval) {
           const actions = document.createElement("div");
           actions.className = "agent-approval-actions";
           const approveButton = document.createElement("button");
           approveButton.className = "primary small";
           approveButton.type = "button";
-          approveButton.textContent = "Approve";
+          approveButton.textContent = "批准";
           approveButton.addEventListener("click", () => {
             approveAgentAction(message.approval.approval_id).catch((error) => showToast(error.message, "error"));
           });
           const cancelButton = document.createElement("button");
           cancelButton.className = "small danger";
           cancelButton.type = "button";
-          cancelButton.textContent = "Reject";
+          cancelButton.textContent = "拒绝";
           cancelButton.addEventListener("click", () => {
             cancelAgentAction(message.approval.approval_id).catch((error) => showToast(error.message, "error"));
           });
@@ -3984,7 +4049,7 @@
       const button = document.createElement("button");
       button.className = "primary small";
       button.type = "button";
-      button.innerHTML = '<span class="button-icon" aria-hidden="true">⇩</span>Download';
+      button.innerHTML = '<span class="button-icon" aria-hidden="true">⇩</span>下载';
       button.addEventListener("click", () => {
         window.open(artifact.download_url, "_blank", "noopener,noreferrer");
       });
@@ -3997,7 +4062,7 @@
       pendingAgentApproval = approval || null;
       agentSendButton.disabled = Boolean(pendingAgentApproval);
       agentInput.disabled = Boolean(pendingAgentApproval);
-      agentSendButton.title = pendingAgentApproval ? "Resolve the pending approval first" : "";
+      agentSendButton.title = pendingAgentApproval ? "请先处理上面的批准请求" : "";
       saveAgentSession();
     }
 
@@ -4006,15 +4071,24 @@
         (event.artifacts || []).forEach((artifact) => {
           addAgentMessage("download", artifact.label || "Artifact ready", { local: true, artifact });
         });
-        const result = event.ok === false ? `failed: ${event.message || "unknown error"}` : "completed";
+        const result = event.ok === false ? `失败：${event.message || "原因不明"}` : "完成";
         addAgentMessage("tool", `${event.tool_name} ${result}`, { local: true });
+        if (event.ok !== false) agentHost()?.vapAgentDid?.(event.tool_name, event);
         if (event.ok !== false && ["start_run", "stop_run"].includes(event.tool_name)) {
           syncAfterAgentAction(event).catch((error) => showToast(error.message, "error"));
         }
       });
     }
 
+    const AGENT_ACTIONS = {
+      start_run: "启动一次实验",
+      stop_run: "停止正在跑的实验",
+      test_machine: "测试机器",
+      run_experiments: "运行批量实验",
+      control_collection: "操作批量实验",
+    };
     function summarizeApproval(approval) {
+      if (approval.plan) return `需要你批准：**${AGENT_ACTIONS[approval.tool_name] || approval.tool_name}**`;
       const config = approval.arguments?.config || {};
       if (approval.tool_name === "start_run" && config.model_cfg) {
         const deploy = config.vllm_deploy_cfg || {};
@@ -4037,7 +4111,7 @@
           `Approve only if this profiling plan looks correct.`,
         ].join("\n");
       }
-      return `Approval required for **${approval.tool_name}**`;
+      return `需要你批准：**${AGENT_ACTIONS[approval.tool_name] || approval.tool_name}**`;
     }
 
     function addAgentApproval(approval) {
@@ -4052,7 +4126,7 @@
     function clearAgentApprovalMessage(approvalId) {
       agentMessages = agentMessages.map((message) => (
         message.approval?.approval_id === approvalId
-          ? { ...message, approval: null, content: `${message.content.split("\n")[0]}\n\nResolved.` }
+          ? { ...message, approval: null, content: `${message.content.split("\n")[0]}\n\n已处理。` }
           : message
       ));
       renderAgentMessages();
@@ -4068,9 +4142,9 @@
       clearAgentPendingRequest();
       renderAgentMessages();
       if (agentUnlocked) {
-        addAgentMessage("assistant", "Agent chat cleared. What model do you want to profile next?", { local: true });
+        addAgentMessage("assistant", "对话已清空。", { local: true });
       }
-      showToast("Agent chat cleared");
+      showToast("对话已清空");
     }
 
     function updateStreamingAssistantMessage(content) {
@@ -4157,7 +4231,7 @@
             agentStreamAccepted = true;
             localStorage.setItem(AGENT_CONVERSATION_KEY, event.conversation_id);
             if (event.reset) {
-              addAgentMessage("assistant", "The earlier conversation is no longer on the server, so this continues in a new one.", { local: true });
+              addAgentMessage("assistant", "服务器上已经没有之前的对话，这是一个新的对话。", { local: true });
             }
           } else if (event.type === "delta") {
             queueStreamingDelta(event.content || "");
@@ -4166,7 +4240,6 @@
             addAgentToolEvents(event.tool_event ? [event.tool_event] : []);
           } else if (event.type === "approval_required" && event.approval) {
             finishStreamingAssistantMessage();
-            addAgentMessage(event.message?.role || "assistant", event.message?.content || "", { local: true });
             addAgentApproval(event.approval);
           } else if (event.type === "done") {
             if (!streamingRenderedContent && !streamingRenderQueue && event.message?.content) {
@@ -4181,9 +4254,59 @@
       finishStreamingAssistantMessage();
     }
 
+    // The chat may be shown inside another VAP page; that page tells what it shows.
+    function agentHost() {
+      return window.parent === window ? null : window.parent;
+    }
+    function agentPage() {
+      try {
+        return agentHost()?.vapPage?.() || null;
+      } catch {
+        return null;
+      }
+    }
+    function refreshAgentContext() {
+      const el = document.getElementById("agent-context");
+      if (!el) return;
+      const ctx = agentPage();
+      if (!ctx?.page) {
+        el.hidden = true;
+        return;
+      }
+      const model = (ctx.collection?.model || ctx.config?.model_cfg?.model_name || "").split("/").pop();
+      const target = ctx.selected_run || ctx.collection?.name || ctx.run || model || ctx.config?.host || "";
+      el.hidden = false;
+      el.textContent = target ? "当前视野 · " + ctx.page + " · " + target : "当前视野 · " + ctx.page;
+      el.title = el.textContent;
+    }
+    setInterval(refreshAgentContext, 2000);
+    window.addEventListener("focus", refreshAgentContext);
+
+    // Findings the user attached on the page around this chat; they go along as page context.
+    function showEvidence() {
+      const box = document.getElementById("agent-evidence");
+      const items = agentHost()?.vapEvidence?.list() || [];
+      box.hidden = !items.length;
+      box.replaceChildren(...items.map((item, index) => {
+        const chip = document.createElement("span");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.textContent = item.title;
+        open.title = "回到这条证据 · " + item.phase;
+        open.onclick = () => agentHost().vapEvidence.open(index);
+        const drop = document.createElement("button");
+        drop.type = "button";
+        drop.textContent = "×";
+        drop.setAttribute("aria-label", "移除 " + item.title);
+        drop.onclick = () => agentHost().vapEvidence.remove(index);
+        chip.append(open, drop);
+        return chip;
+      }));
+    }
+
     async function sendAgentMessage() {
       if (!agentUnlocked) {
-        showToast("Unlock Agent first", "error");
+        showToast("请先启用 Agent", "error");
         return;
       }
       const content = agentInput.value.trim();
@@ -4193,16 +4316,16 @@
       saveAgentPendingRequest(content);
       await streamAgentRequest(
         "/api/agent/chat/stream",
-        { conversation_id: localStorage.getItem(AGENT_CONVERSATION_KEY), message: content },
-        "Agent chat failed",
+        { conversation_id: localStorage.getItem(AGENT_CONVERSATION_KEY), message: content, page: agentPage() },
+        "对话失败",
       );
     }
 
     function setAgentSendButtonStreaming(streaming) {
       agentSendButton.disabled = streaming ? false : Boolean(pendingAgentApproval);
       agentSendButton.innerHTML = streaming
-        ? '<span class="button-icon" aria-hidden="true">■</span>Stop'
-        : '<span class="button-icon" aria-hidden="true">▶</span>Send';
+        ? '<span class="button-icon" aria-hidden="true">■</span>停止'
+        : '<span class="button-icon" aria-hidden="true">▶</span>发送';
     }
 
     async function streamAgentRequest(url, body, failureMessage) {
@@ -4227,16 +4350,16 @@
         if (agentAbortController?.signal.aborted) {
           finishStreamingAssistantMessage();
           clearAgentPendingRequest();
-          addAgentMessage("assistant", "Stopped. The agent run ends after its current step.", { local: true });
+          addAgentMessage("assistant", "已停止，当前这一步做完后结束。", { local: true });
         } else if (isFetchInterrupted(error)) {
           if (!pageIsUnloading) {
-            addAgentMessage("assistant", "Agent request was interrupted. Please retry when the server is reachable.", { local: true });
-            showToast("Agent request interrupted", "error");
+            addAgentMessage("assistant", "连接中断了，请在服务恢复后重试。", { local: true });
+            showToast("连接中断", "error");
             clearAgentPendingRequest();
           }
         } else {
           clearAgentPendingRequest();
-          addAgentMessage("assistant", `Error: ${error.message}`);
+          addAgentMessage("assistant", `出错了：${error.message}`);
           showToast(error.message, "error");
         }
         return false;
@@ -4250,7 +4373,7 @@
     function useAgentTemplate(templateId) {
       const prompt = AGENT_TEMPLATE_PROMPTS[templateId];
       if (!prompt) return;
-      agentInput.value = prompt;
+      agentInput.value = window.vapLanguage.text(prompt);
       sendAgentMessage();
     }
 
@@ -4265,7 +4388,7 @@
       const ok = await streamAgentRequest(
         "/api/agent/approve/stream",
         { approval_id: approvalId, approved },
-        "Agent approval failed",
+        "提交失败",
       );
       if (!ok && !agentStreamAccepted && approval?.approval_id === approvalId) {
         addAgentApproval(approval);
@@ -5867,7 +5990,7 @@
       };
       fillForm(data.config || data);
       if (!options.restoreDraft || !loadConfigDraft()) {
-        showToast("Config loaded");
+        if (!agentHost()) showToast("Config loaded");
       }
     }
 
@@ -6472,8 +6595,8 @@
         review.href="/public/workspace.html?run="+encodeURIComponent(currentRunDir.split("/").pop());
         review.textContent="分析本次运行 ↗";
       }else{
-        review.href="/public/workspace.html?view=runs";
-        review.textContent="导入 Trace ↗";
+        review.href="/public/workspace.html";
+        review.textContent="Trace 分析 ↗";
       }
       applyStatusLogs(data);
       window.vapDock?.update(data);
@@ -6817,7 +6940,7 @@
     const analysisRunB = document.getElementById("analysis-run-b");
     const analysisLanguage = document.getElementById("analysis-language");
     const analysisCompareButton = document.getElementById("analysis-compare");
-    analysisLanguage.value = localStorage.getItem(ANALYSIS_LANGUAGE_KEY) === "en" ? "en" : "zh";
+    analysisLanguage.value = localStorage.getItem(ANALYSIS_LANGUAGE_KEY) || window.vapLanguage.now();
     document.getElementById("analysis-refresh").addEventListener("click", () => {
       loadAnalysisRuns().catch((error) => showToast(error.message, "error"));
     });
@@ -6845,6 +6968,15 @@
       button.addEventListener("click", () => useAgentTemplate(button.dataset.agentTemplate));
     });
     document.getElementById("agent-clear").addEventListener("click", clearAgentChat);
+    if (agentHost()) {
+      document.documentElement.classList.add("embedded");
+      const close = document.getElementById("agent-close");
+      close.hidden = false;
+      const wide = document.getElementById("agent-wide");
+      wide.hidden = false;
+      wide.addEventListener("click", () => agentHost().vapAgentWide?.());
+      close.addEventListener("click", () => agentHost().vapAgentClose?.());
+    }
     document.getElementById("validation-close").addEventListener("click", () => validationModal.classList.remove("show"));
     document.getElementById("validation-ok").addEventListener("click", () => validationModal.classList.remove("show"));
     validationModal.addEventListener("click", (event) => {
@@ -6865,7 +6997,7 @@
       hardware.textContent=[!d.gpu?"未检测到本机 ROCm 设备":"",!d.docker?"未检测到默认 Docker 服务接口":""].filter(Boolean).join(" · ");
       if(hardware.textContent){
         hardware.hidden=false;
-        hardware.append("。可直接 ",Object.assign(document.createElement("a"),{href:"/public/workspace.html?view=runs",textContent:"分析历史运行"})," 或 ",Object.assign(document.createElement("a"),{href:"/public/workspace.html?view=scaling",textContent:"查看扩展报告"}),"。");
+        hardware.append("。可直接 ",Object.assign(document.createElement("a"),{href:"/public/workspace.html",textContent:"分析历史运行"}),"。");
       }
     }).catch(()=>{});
     applyTheme(getCurrentTheme());
@@ -6876,14 +7008,7 @@
     restoreWorkspaceTab();
     loadAgentSession();
     restoreAgentPendingRequest();
-    if (location.hash === "#analysis-draft") {
-      const draft = sessionStorage.getItem("vap-evidence-draft");
-      if (draft) {
-        agentInput.value = [agentInput.value, draft].filter(Boolean).join("\n\n");
-        sessionStorage.removeItem("vap-evidence-draft");
-        history.replaceState(null, "", "#agent");
-      }
-    }
+    showEvidence();
     requestAnimationFrame(updateAgentScrollButton);
     loadConfig({ restoreDraft: true }).catch((error) => {
       showToast("Failed to load config: " + error.message, "error");

@@ -107,7 +107,7 @@ def _libc() -> ctypes.CDLL:
     return libc
 
 
-_LIBC = _libc()
+_LIBC = _libc() if os.name == "posix" else None
 
 
 def fd_to_clockid(file_descriptor: int) -> int:

@@ -1,23 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 
-const licenses = await Promise.all(
-  ["react", "react-dom", "scheduler"].map(async (name) =>
-    (await readFile(`node_modules/${name}/LICENSE`, "utf8"))
-      .trim()
-      .replaceAll("\r\n", "\n"),
-  ),
-);
-const notices = [...new Set(licenses)].join("\n\n");
+const license = async (name) =>
+  (await readFile(`node_modules/${name}/LICENSE`, "utf8"))
+    .trim()
+    .replaceAll("\r\n", "\n");
 await build({
-  entryPoints: ["src/library.tsx"],
+  entryPoints: ["src/scene.js"],
   bundle: true,
   format: "esm",
   target: "es2020",
-  outfile: "../public/library.js",
+  outfile: "../public/scene.js",
   minify: true,
-  legalComments: "inline",
-  banner: { js: `/*! React, React DOM, Scheduler\n${notices}\n*/` },
-  define: { "process.env.NODE_ENV": '"production"' },
+  legalComments: "none",
+  banner: { js: `/*! three.js\n${await license("three")}\n*/` },
   logLevel: "info",
 });

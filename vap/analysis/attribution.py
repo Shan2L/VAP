@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import csv
+import functools
 import hashlib
 import json
 import math
@@ -25,21 +26,26 @@ import statistics
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
-from vap.analysis import critical, diagnostics
+from vap.analysis import comm_model, critical, diagnostics, gap, hardware, run_facts
+from vap.analysis.parallel import exchange, work
 from vap.config import parallel_sizes
 from vap.postprocess.json_trace import iter_trace_events
+from vap.postprocess.phases import _STEP_RE, step_phase
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 25
 # A decode step this many times longer than the phase median (warm-up, a
 # profiler flush) is dropped: one such step can double a mean of a dozen.
 OUTLIER_STEP_FACTOR = 3.0
+# Decode steps with fewer sequences than this share of the fullest one belong
+# to the ramp-up or tail of the load and would dilute the mean.
+FULL_BATCH_SHARE = 0.5
 # The profiled benchmark may run this much slower than the timed one before
 # trace-based speed is flagged as distorted by the profiler.
 PROFILER_SLOWDOWN_TOLERANCE = 0.05
 TIMELINE_BINS = 1200
-HIDING = ("gemm", "attention", "other")
+HIDING = ("gemm", "attention", "moe", "linear", "other")
 COMPUTE = (*HIDING, "memcpy")
 COMM = ("comm_wait", "comm_xfer", "comm_unmatched")
 EXPOSED = (*COMM, "pp_xfer")
@@ -50,6 +56,8 @@ CONTENTION_SHARE = 0.05
 CONTENTION_INFLATION = 1.5
 
 KERNEL_CLASSES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # Inductor names a fused kernel after its neighbours, including GEMMs and MoE.
+    ("other", re.compile(r"^triton_(poi|red|per)_fused")),
     (
         "comm",
         re.compile(
@@ -59,9 +67,22 @@ KERNEL_CLASSES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("memcpy", re.compile(r"memcpy|memset|copybuffer|fillbuffer", re.IGNORECASE)),
+    ("moe", re.compile(r"fused_moe|vllm::moe::|topkgating", re.IGNORECASE)),
+    (
+        "linear",
+        re.compile(
+            r"gated_delta|gating_delta|causal_conv1d|fused_post_conv|scaled_dot_kkt"
+            r"|chunk_fwd_kernel_o|recompute_w_u|merge_16x16_to|mamba",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "attention",
-        re.compile(r"attention|attn|fmha|flash|paged|reshape_and_cache", re.IGNORECASE),
+        # vLLM's Triton prefill attention kernel is just called _fwd_kernel.
+        re.compile(
+            r"attention|attn|fmha|flash|paged|reshape_and_cache|^_fwd_kernel\b",
+            re.IGNORECASE,
+        ),
     ),
     (
         "gemm",
@@ -89,29 +110,18 @@ DIM_LABELS = {
     "ep": "EP",
     "world": "World",
     "local": "Local",
+    "unknown": "Unknown",
 }
 
-_STEP_RE = re.compile(r"^execute_context_(\d+)\((\d+)\)_generation_(\d+)\((\d+)\)")
 _RANK_RE = re.compile(r"(?:^|[_.-])rank-?(\d+)(?=[_.-]|$)")
 
 
+@functools.lru_cache(maxsize=4096)
 def classify_kernel(name: str) -> str:
     for label, pattern in KERNEL_CLASSES:
         if pattern.search(name):
             return label
     return "other"
-
-
-def step_phase(name: str) -> str:
-    match = _STEP_RE.match(name)
-    if match is None:
-        return "unknown"
-    contexts, generations = int(match.group(1)), int(match.group(3))
-    if contexts and generations:
-        return "mixed"
-    if contexts:
-        return "prefill"
-    return "decode" if generations else "empty"
 
 
 def step_sequences(name: str) -> int:
@@ -153,6 +163,10 @@ class Kernel:
     nelems: int | None = None
     dim: str = ""
     event_id: int | None = None
+    external: int | None = None
+    # Set by `exchange.name` for collectives without a name of their own.
+    called: str | None = None
+    floor: float | None = None
 
     @property
     def duration(self) -> float:
@@ -160,7 +174,7 @@ class Kernel:
 
     @property
     def op(self) -> str:
-        return collective_op(self.collective)
+        return self.called or collective_op(self.collective)
 
 
 @dataclass
@@ -192,6 +206,9 @@ class RankTrace:
     compute_stream: Any = None
     file_index: int = 0
     offset_us: float = 0.0
+    phase_counts: dict[str, int] = field(default_factory=dict)
+    # Input sizes of the operator that launched a kernel, by external id.
+    shapes: dict[int, list] = field(default_factory=dict)
 
     def shift(self, offset_us: float) -> None:
         self.offset_us += offset_us
@@ -434,6 +451,7 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
     kernels: list[Kernel] = []
     spans: list[tuple[float, float, str, Any]] = []
     launches: list[tuple[float, Any, int]] = []
+    shapes: dict[int, list] = {}
     for event_id, event in enumerate(iter_trace_events(path, data)):
         if not isinstance(event, dict) or event.get("ph") != "X":
             continue
@@ -462,8 +480,13 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
                     _parse_ranks(args.get("Process Group Ranks")),
                     nelems if isinstance(nelems, int) else None,
                     event_id=event_id,
+                    external=args.get("External id"),
                 )
             )
+        elif category == "cpu_op":
+            # The first rank stands for all: their layers have the same sizes.
+            if fallback_rank == 0 and args.get("Input Dims"):
+                shapes[args.get("External id")] = args["Input Dims"]
         elif category == "user_annotation" and _STEP_RE.match(name):
             spans.append((start, end, name, event.get("tid")))
         elif category in LAUNCH_CATEGORIES and correlation is not None:
@@ -488,6 +511,8 @@ def read_rank_trace(path: Path, fallback_rank: int) -> RankTrace:
         unanchored,
         world if isinstance(world, int) else None,
         file_index=fallback_rank,
+        phase_counts=dict(Counter(step_phase(span[2]) for span in spans)),
+        shapes=shapes,
     )
 
 
@@ -628,12 +653,19 @@ def match_collectives(
     )
     for rank, step in zip(ranks, group):
         for kernel in step.comms:
-            if kernel.dim in ("pp", "local"):
+            if kernel.dim in ("pp", "local", exchange.UNKNOWN):
                 continue
+            if kernel.floor is not None:
+                continue  # Its peers are in other replicas.
             members = kernel.group or topology.tp_group(rank.rank)
             queues[(kernel.dim, tuple(members))][rank.rank].append(kernel)
     present = {rank.rank for rank in ranks}
-    waits: dict[int, float] = {}
+    waits: dict[int, float] = {
+        id(kernel): kernel.duration - kernel.floor
+        for step in group
+        for kernel in step.comms
+        if kernel.floor is not None
+    }
     records: list[dict[str, Any]] = []
     end_offsets: dict[int, list[float]] = defaultdict(list)
     for (dim, members), by_rank in queues.items():
@@ -1025,14 +1057,28 @@ def _group_wall(group: Sequence[Step]) -> float:
     return statistics.fmean(step.end - step.start for step in group)
 
 
-def outlier_steps(complete: Sequence[Sequence[Step]]) -> dict[int, float]:
+def partial_batch_steps(complete: Sequence[Sequence[Step]]) -> dict[int, int]:
+    """Decode steps far below the fullest decode batch, by index into
+    complete, with their number of sequences."""
+    decode = {
+        index: step_sequences(group[0].name)
+        for index, group in enumerate(complete)
+        if group[0].phase == "decode"
+    }
+    floor = FULL_BATCH_SHARE * max(decode.values(), default=0)
+    return {index: count for index, count in decode.items() if count < floor}
+
+
+def outlier_steps(
+    complete: Sequence[Sequence[Step]], skip: Any = ()
+) -> dict[int, float]:
     """Decode steps longer than OUTLIER_STEP_FACTOR x the decode median, by
     index into complete, with that median. Prefill steps differ by batch
     size and are kept."""
     decode = [
         (index, _group_wall(group))
         for index, group in enumerate(complete)
-        if group[0].phase == "decode"
+        if group[0].phase == "decode" and index not in skip
     ]
     if len(decode) < 3:
         return {}
@@ -1269,11 +1315,18 @@ def analyze(
     layout: Layout,
     topology: Topology | None = None,
     violation_tolerance_us: float = 1.0,
+    manager: str | None = None,
 ) -> dict[str, Any]:
     loaded: list[RankTrace] = []
     skipped: list[str] = []
+    rank_counts = {}
     for fallback, path in enumerate(trace_files):
         rank = read_rank_trace(Path(path), fallback)
+        if rank.steps or rank.phase_counts or rank.kernels:
+            key = str(rank.rank)
+            if key in rank_counts:
+                key = f"{key}@{fallback}"
+            rank_counts[key] = rank.phase_counts
         if not rank.kernels or not rank.steps:
             skipped.append(rank.path.name)
             continue
@@ -1322,11 +1375,16 @@ def analyze(
             if kernel.kind == "comm":
                 kernel.dim = engine.comm_dim(kernel.group)
 
+    exchanges = exchange.name(
+        ranks, topology, pp_partition(layout.num_layers, topology.pp), manager
+    )
     alignment = align_clocks(ranks)
     groups, shifts = match_steps(ranks)
     complete = [group for group in groups if all(step.complete for step in group)]
-    outliers = outlier_steps(complete)
-    kept = [group for index, group in enumerate(complete) if index not in outliers]
+    partial = partial_batch_steps(complete)
+    outliers = outlier_steps(complete, partial)
+    dropped = partial.keys() | outliers.keys()
+    kept = [group for index, group in enumerate(complete) if index not in dropped]
     decode_steps = {
         index: _group_wall(group)
         for index, group in enumerate(complete)
@@ -1339,12 +1397,12 @@ def analyze(
             "all_mean_us": statistics.fmean(decode_steps.values()),
             "median_us": statistics.median(decode_steps.values()),
             "filtered_mean_us": statistics.fmean(
-                value for index, value in decode_steps.items() if index not in outliers
+                value for index, value in decode_steps.items() if index not in dropped
             ),
             "excluded_indices": [
                 position
                 for position, index in enumerate(decode_steps)
-                if index in outliers
+                if index in dropped
             ],
         }
 
@@ -1432,6 +1490,19 @@ def analyze(
                 stats[0] += kernel.duration
                 stats[1] += 1
             for kernel in step.comms:
+                if kernel.floor is not None:
+                    wait = kernel.duration - kernel.floor
+                    collectives[phase].append(
+                        {
+                            "dim": kernel.dim,
+                            "op": kernel.op,
+                            "role": "experts",
+                            "duration_us": kernel.duration,
+                            "xfer_us": kernel.floor,
+                            "wait_us_mean": wait,
+                            "wait_us_max": wait,
+                        }
+                    )
                 if kernel.dim == "pp":
                     xfer = min(
                         kernel.duration, pp_floor.get(pp_key(kernel), kernel.duration)
@@ -1498,6 +1569,7 @@ def analyze(
             )
         step_series[phase].append(statistics.fmean(rank_totals))
 
+    per_token = _time_per_token(complete, ranks, engine, pp_floor, spilled)
     by_phase: dict[str, list[Sequence[Step]]] = defaultdict(list)
     for group in kept:
         by_phase[group[0].phase].append(group)
@@ -1538,6 +1610,18 @@ def analyze(
             "steps": len(step_series[phase]),
             "step_names": dict(step_names[phase].most_common()),
             "sequences_per_step": statistics.fmean(sequences[phase]),
+            "per_token": per_token if phase == "decode" else None,
+            "largest_batch": _largest_batch(
+                step_sequences(group[0].name)
+                for group in complete
+                if group[0].phase == phase
+            ),
+            # Steps of a small batch are left out above, but they take their turn.
+            "sequences_of_all_steps": statistics.fmean(
+                step_sequences(group[0].name)
+                for group in complete
+                if group[0].phase == phase
+            ),
             "segments": labels,
             "segment_stage": {
                 label: plan.stage for plan in plans for label in plan.labels()
@@ -1550,6 +1634,11 @@ def analyze(
             "stages": stages,
             "collectives": _collective_summary(collectives[phase], rank_steps),
             "kernels": _phase_kernels(phase_kernels[phase], rank_steps),
+            **(
+                {"work": work.table(by_phase[phase], ranks[0].steps, ranks[0].shapes)}
+                if phase == "decode" and topology.gpus == topology.tp
+                else {}
+            ),
             "contention": analyze_stream_contention(by_phase[phase]),
             "step_us_series": [round(value, 1) for value in step_series[phase]],
             **(
@@ -1597,6 +1686,9 @@ def analyze(
     return {
         "schema_version": SCHEMA_VERSION,
         "meta": {
+            "phase_counts": rank_counts,
+            # How the expert layers exchange tokens, checked against every step.
+            "exchanges": exchanges,
             "world_size": len(ranks),
             "topology": asdict(topology),
             "parallel": topology.label,
@@ -1648,6 +1740,13 @@ def analyze(
                 }
                 for index, median in sorted(outliers.items())
             ],
+            "partial_batch_steps": [
+                {
+                    "sequences": count,
+                    "wall_us": round(_group_wall(complete[index]), 1),
+                }
+                for index, count in sorted(partial.items())
+            ],
             "unanchored_steps": {
                 str(rank.rank): rank.unanchored_steps for rank in ranks
             },
@@ -1668,7 +1767,7 @@ def analyze(
                 }
                 for name, total in kernel_time[kind].most_common(15)
             ]
-            for kind in ("comm", "gemm", "attention", "other", "memcpy")
+            for kind in ("comm", *COMPUTE)
         },
         "phases": phases,
     }
@@ -1693,6 +1792,8 @@ def _phase_kernels(
 LABELS = {
     "gemm": "GEMM",
     "attention": "Attention",
+    "moe": "MoE experts and routing",
+    "linear": "Linear attention",
     "other": "Other compute",
     "memcpy": "Memcpy",
     "overlap": "Comm hidden by compute",
@@ -1737,6 +1838,8 @@ def run_header(result: dict[str, Any]) -> dict[str, Any]:
     topology = meta.get("topology") or {"tp": meta["world_size"]}
     return {
         "run": meta.get("run_dir") or meta.get("trace_dir"),
+        "phase_coverage": meta.get("phase_coverage"),
+        "mixed_request_rate": meta.get("mixed_request_rate"),
         "model": meta.get("model"),
         "parallel": meta.get("parallel") or f"TP{meta['world_size']}",
         "topology": topology,
@@ -1749,6 +1852,7 @@ def run_header(result: dict[str, Any]) -> dict[str, Any]:
         "decode_summary": result.get("quality", {}).get("decode_summary", {}),
         "workload": meta.get("workload") or {},
         "deployment": meta.get("deployment") or {},
+        "facts": meta.get("facts") or {},
     }
 
 
@@ -1759,6 +1863,8 @@ def comparison_issues(a: dict, b: dict) -> list[str]:
     for key in ("model", "concurrency"):
         if not a.get(key) or not b.get(key) or a[key] != b[key]:
             issues.append(key)
+    if a.get("mixed_request_rate") != b.get("mixed_request_rate"):
+        issues.append("profile capture request rate")
     left, right = a.get("workload") or {}, b.get("workload") or {}
     for key in sorted(left.keys() | right.keys()):
         if key not in left or key not in right or left[key] != right[key]:
@@ -1786,6 +1892,8 @@ def profiler_slowdown(header: dict[str, Any]) -> float | None:
     throughput), e.g. 0.085 for 8.5%; None without both benchmarks."""
     if header.get("timing_source", "profiler_off") != "profiler_off":
         return None
+    if header.get("mixed_request_rate") is not None:
+        return None
     timed_n = (header.get("bench") or {}).get("requests")
     profiled_n = (header.get("bench_profiled") or {}).get("requests")
     if timed_n and profiled_n and timed_n != profiled_n:
@@ -1811,35 +1919,186 @@ def _profiler_text(header: dict[str, Any], label: str = "") -> str | None:
     )
 
 
+def _time_per_token(
+    complete: Sequence[Sequence[Step]],
+    ranks: Sequence[RankTrace],
+    engine: Topology,
+    pp_floor: dict[PPKey, float],
+    spilled: dict[int, dict[int, list[Kernel]]],
+) -> dict[str, Any] | None:
+    """Where all the time between the starts of successive decode steps goes, divided by
+    the tokens of these steps. Batches of every size count, and what lies between two steps
+    is `between`. Mean over the cards of one replica.
+
+    Right after a prefill some cards wait for others that still compute prompts. Such steps
+    take many times the usual and belong to the first tokens, not to decoding."""
+    follows = {
+        rank.rank: {id(a): b for a, b in zip(rank.steps, rank.steps[1:])}
+        for rank in ranks
+    }
+    parts = {rank.rank: dict.fromkeys((*CATEGORIES, "between"), 0.0) for rank in ranks}
+    kernels: dict[tuple[str, str], float] = defaultdict(float)
+    tokens = dict.fromkeys(parts, 0)
+    found = []
+    for group in complete:
+        after = [follows[rank.rank].get(id(step)) for rank, step in zip(ranks, group)]
+        if group[0].phase == "decode" and all(s and s.phase == "decode" for s in after):
+            longest = max(b.start - a.start for a, b in zip(group, after))
+            found.append((longest, group, after))
+    usual = statistics.median([row[0] for row in found]) if found else 0.0
+    found = [row[1:] for row in found if row[0] <= 2.5 * usual]
+    for group, after in found:
+        waits, _, _ = match_collectives(group, ranks, engine)
+        for rank, step, later in zip(ranks, group, after):
+            total = parts[rank.rank]
+            tokens[rank.rank] += step_sequences(step.name)
+            intervals = step_intervals(
+                step, waits, pp_floor, spilled[rank.rank][id(step)]
+            )
+            end = min(step.end, later.start)
+            for kind, value in attribute_interval(intervals, step.start, end).items():
+                total[kind] += value
+            total["between"] += later.start - end
+            for kernel, us in work.visible(step):
+                kernels[kernel.kind, kernel.name] += us
+    if not found or not all(tokens.values()):
+        return None
+    mean = {
+        kind: statistics.fmean(parts[rank][kind] / tokens[rank] for rank in parts)
+        for kind in (*CATEGORIES, "between")
+    }
+    return {
+        "steps": len(found),
+        "sequences": statistics.fmean(tokens.values()) / len(found),
+        "parts_us": mean,
+        # Without the time under a longer kernel, to divide the compute among them.
+        "kernels": [[kind, name, us] for (kind, name), us in sorted(kernels.items())],
+    }
+
+
+def _largest_batch(sizes: Iterable[int]) -> int:
+    """The largest size that is no exception."""
+    counts = Counter(sizes)
+    usual = [size for size, count in counts.items() if count >= 0.1 * counts.total()]
+    return max(usual, default=0)
+
+
 def steps_per_round(result: dict[str, Any], phase: str) -> float:
     """Engine steps in which every running sequence decodes one token: one
     step per pipeline micro-batch in flight."""
     data = result["phases"][phase]
-    pp = (result["meta"].get("topology") or {}).get("pp", 1)
-    sequences = data.get("sequences_per_step") or 0
+    topology = result["meta"].get("topology") or {}
+    pp, dp = topology.get("pp", 1), topology.get("dp", 1)
+    sequences = (
+        data.get("sequences_of_all_steps") or data.get("sequences_per_step") or 0
+    )
     if phase != "decode" or pp <= 1 or not sequences:
         return 1.0
     concurrency = result["meta"].get("concurrency")
     if not concurrency:
         return float(pp)
-    return min(float(pp), max(1.0, concurrency / sequences))
+    return min(float(pp), max(1.0, concurrency / dp / sequences))
 
 
 def _scaled(values: dict[str, float], factor: float) -> dict[str, float]:
     return {category: values[category] * factor for category in CATEGORIES}
 
 
-# More GPUs share the compute; every GPU still spends its own communication,
-# pipeline wait and idle time (TP sends the same all-reduces at any TP size).
+# More GPUs share the compute. Transfers follow the communication model; waiting,
+# pipeline and idle time stay as in A because nothing predicts them yet.
 SCALES_WITH_GPUS = frozenset((*COMPUTE, "overlap"))
+TRANSFERS = frozenset(("comm_xfer", "comm_unmatched"))
 
 
-def ideal_values(values: dict[str, float], factor: float) -> dict[str, float]:
-    """B's ideal from A's values: compute times gpus_A / gpus_B, the rest as in A."""
-    return {
-        category: values[category] * (factor if category in SCALES_WITH_GPUS else 1.0)
-        for category in CATEGORIES
-    }
+def ideal_values(
+    values: dict[str, float], factor: float, comm_scale: float | None = None
+) -> dict[str, float]:
+    """B's ideal from A's values: compute times gpus_A / gpus_B, transfers times
+    comm_scale, the rest as in A."""
+    scale = dict.fromkeys(CATEGORIES, 1.0) | dict.fromkeys(SCALES_WITH_GPUS, factor)
+    if comm_scale is not None:
+        scale |= dict.fromkeys(TRANSFERS, comm_scale)
+    return {category: values[category] * scale[category] for category in CATEGORIES}
+
+
+def _step_tokens(data: dict[str, Any]) -> float | None:
+    """Mean number of tokens one engine step of this phase computes."""
+    total = steps = 0
+    for name, count in (data.get("step_names") or {}).items():
+        match = _STEP_RE.match(name)
+        if match:
+            total += count * (int(match.group(2)) + int(match.group(4)))
+            steps += count
+    return total / steps if steps else None
+
+
+def _message_bytes(run: dict[str, Any], phase: str) -> float | None:
+    """One hidden state per token: what a TP all-reduce of this phase carries."""
+    shape = run["meta"].get("model_shape") or {}
+    parts = (
+        _step_tokens(run["phases"][phase]),
+        shape.get("hidden_size"),
+        shape.get("dtype_bytes"),
+    )
+    return math.prod(parts) if all(parts) else None
+
+
+def _hardware(run: dict[str, Any], profile: dict[str, Any] | None) -> dict | None:
+    """State of the cards of one run, and what slow links cost it per output token."""
+    devices = (run["meta"].get("deployment") or {}).get("devices") or []
+    if not profile or not devices:
+        return None
+    data, size = run["phases"].get("decode"), None
+    if data and (run["meta"].get("topology") or {}).get("tp") == len(devices):
+        size = _message_bytes(run, "decode")
+    count = sum(
+        row["count_per_step"]
+        for row in (data or {}).get("collectives") or []
+        if row["dim"] == "tp" and row["op"] == "all_reduce"
+    )
+    return hardware.of_run(profile, devices, size, count)
+
+
+def communication_scale(
+    base: dict[str, Any],
+    target: dict[str, Any],
+    phase: str,
+    profile: dict[str, Any] | None = None,
+) -> tuple[float | None, str | None]:
+    """How much longer A's transfers should take at B's TP size, and whether that
+    comes from measurements of the machine or only from the ring's data volume."""
+    first, second = (
+        run["meta"].get("topology") or {"tp": run["meta"]["world_size"]}
+        for run in (base, target)
+    )
+    if any(first.get(k, 1) != second.get(k, 1) for k in ("pp", "dp", "ep")):
+        return None, None
+    if first["tp"] == second["tp"]:
+        return 1.0, None
+    if second["tp"] == 1:
+        return 0.0, None
+    data, size = base["phases"][phase], _message_bytes(base, phase)
+    if profile and not hardware.same_links(profile, first["tp"], second["tp"]):
+        profile = None
+    rows = [row for row in data.get("collectives") or [] if row["dim"] == "tp"]
+    rows = rows or [{"op": "all_reduce", "count_per_step": 1, "xfer_us_mean": 1}]
+    before = after = 0.0
+    bases: dict[str, float] = defaultdict(float)
+    for row in rows:
+        # Only all-reduces carry one hidden state per token.
+        known = size if row["op"] == "all_reduce" else None
+        scale, basis = comm_model.ratio(
+            row["op"], first["tp"], second["tp"], known, profile
+        )
+        if scale is None:
+            continue
+        weight = row["count_per_step"] * row["xfer_us_mean"]
+        before += weight
+        after += weight * scale
+        bases[basis] += weight
+    if not before:
+        return None, None
+    return after / before, max(bases, key=bases.__getitem__)
 
 
 def _non_layer(data: dict[str, Any]) -> dict[str, float]:
@@ -1954,12 +2213,18 @@ def _stage_gpu_share(data: dict[str, Any]) -> dict[int, float]:
     )
 
 
-def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+def compare(
+    base: dict[str, Any],
+    target: dict[str, Any],
+    profile: dict[str, Any] | None = None,
+    machines: tuple[dict | None, dict | None] = (None, None),
+) -> dict[str, Any]:
     """Changes from base (A) to target (B) per generated token, averaged over
     the GPUs. With the same GPU count the change is target - base (mode
     "same_gpus"); otherwise it is target - B's ideal (mode "scaling"): A's
-    compute times gpus_A / gpus_B, and A's communication, pipeline wait and
-    idle, which every GPU still spends however many GPUs share the work. A decoder layer counts with its
+    compute times gpus_A / gpus_B, A's transfers times comm_scale (from the
+    machine's measured profile if given, else the ring's data volume), and A's
+    waiting, pipeline wait and idle. A decoder layer counts with its
     share of the token: its wall time on the GPUs of its pipeline stage
     ("wall_us") times that stage's share of all GPUs, so the layers
     ("layer_sum") and "non_layer" add up to the time per token."""
@@ -1968,6 +2233,7 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
     phases: dict[str, Any] = {}
     for phase in sorted(base["phases"].keys() & target["phases"].keys()):
         left, right = base["phases"][phase], target["phases"][phase]
+        comm_scale, comm_source = communication_scale(base, target, phase, profile)
         spr_a, spr_b = steps_per_round(base, phase), steps_per_round(target, phase)
         round_a = _scaled(left["mean"][STEP_KEY], spr_a)
         round_b = _scaled(right["mean"][STEP_KEY], spr_b)
@@ -2013,7 +2279,7 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
                     },
                     "change_us": (
                         sum(side_b.values())
-                        - sum(ideal_values(side_a, factor).values())
+                        - sum(ideal_values(side_a, factor, comm_scale).values())
                         if side_a and side_b
                         else None
                     ),
@@ -2039,7 +2305,7 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
             ]
             for side, data, spr in (("a", left, spr_a), ("b", right, spr_b))
         }
-        ideal_a = ideal_values(round_a, factor)
+        ideal_a = ideal_values(round_a, factor, comm_scale)
         ideal_total = sum(ideal_a.values())
         phases[phase] = {
             "unit": "µs per generated token, mean over GPUs",
@@ -2052,7 +2318,12 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
             "round_us": {"a": total_a, "b": total_b},
             "speedup": speedup,
             "ideal_speedup": 1 / factor,
-            "scaling_efficiency": speedup * factor if speedup else None,
+            "comm_scale": comm_scale,
+            "comm_source": comm_source,
+            # Always the larger run relative to the smaller one.
+            "scaling_efficiency": (
+                (speedup * factor) ** (1 if factor <= 1 else -1) if speedup else None
+            ),
             "linear_us": factor * total_a,
             "ideal_us": ideal_total,
             "best_speedup": total_a / ideal_total if ideal_total else None,
@@ -2091,7 +2362,12 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
                 left.get("collectives", []), right.get("collectives", []), spr_a, spr_b
             ),
             "kernels": _kernel_changes(
-                left.get("kernels", []), right.get("kernels", []), spr_a, spr_b, factor
+                left.get("kernels", []),
+                right.get("kernels", []),
+                spr_a,
+                spr_b,
+                factor,
+                comm_scale,
             ),
         }
     return {
@@ -2100,6 +2376,12 @@ def compare(base: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
         "factor": factor,
         "a": head_a,
         "b": head_b,
+        "gap": gap.build(
+            head_a,
+            head_b,
+            phases.get("decode"),
+            {"a": _hardware(base, machines[0]), "b": _hardware(target, machines[1])},
+        ),
         "phases": phases,
     }
 
@@ -2148,6 +2430,7 @@ def _kernel_changes(
     spr_a: float,
     spr_b: float,
     factor: float,
+    comm_scale: float | None = None,
     limit: int = 30,
 ) -> list[dict[str, Any]]:
     index_a = {(row["kind"], row["name"]): row for row in rows_a}
@@ -2157,14 +2440,16 @@ def _kernel_changes(
         before, after = index_a.get(key), index_b.get(key)
         us_a = before["us_per_step"] * spr_a if before else 0.0
         us_b = after["us_per_step"] * spr_b if after else 0.0
+        scale = factor if key[0] in SCALES_WITH_GPUS else 1.0
+        if key[0] == "comm" and comm_scale is not None:
+            scale = comm_scale
         rows.append(
             {
                 "kind": key[0],
                 "name": key[1],
                 "a_us": us_a,
                 "b_us": us_b,
-                "change_us": us_b
-                - (factor if key[0] in SCALES_WITH_GPUS else 1.0) * us_a,
+                "change_us": us_b - scale * us_a,
                 "a_calls": before["calls_per_step"] * spr_a if before else 0.0,
                 "b_calls": after["calls_per_step"] * spr_b if after else 0.0,
                 "status": (
@@ -2184,6 +2469,17 @@ def _decoder_layers(segments: Sequence[str]) -> list[str]:
 
 def _ms(us: float) -> str:
     return f"{us / 1000:.2f} ms"
+
+
+def _transfer_text(data: dict[str, Any]) -> str:
+    if data["comm_scale"] is None:
+        return "communication unchanged (no model for this pair)"
+    basis = {
+        "measured": " (measured on this machine)",
+        "fit": " (fitted to measurements of this machine)",
+        "ring": " (ring data volume)",
+    }.get(data["comm_source"], "")
+    return f"transfers × {data['comm_scale']:.3g}{basis}"
 
 
 def _pct(value: float | None) -> str:
@@ -2557,7 +2853,7 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
                 f"{phase}: in the profiled trace {a['parallel']} ({a['gpus']} GPUs) → {b['parallel']} ({b['gpus']} GPUs) changes the time "
                 f"per generated token from {_ms(total_a)} to {_ms(total_b)}: speedup {data['speedup']:.2f}x vs linear "
                 f"{data['ideal_speedup']:.2f}x (scaling efficiency {_pct(data['scaling_efficiency'])}); with the compute "
-                f"shared by the GPUs and communication, pipeline wait and idle as in A, B would need "
+                f"shared by the GPUs, {_transfer_text(data)} and waiting, pipeline wait and idle as in A, B would need "
                 f"{_ms(data['ideal_us'])}, at best {data['best_speedup']:.2f}x"
             )
         noise = data.get("round_delta_se_us")
@@ -2577,7 +2873,7 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
             + (
                 ""
                 if same
-                else f" (B's ideal: A's compute × {factor:.3g}, the rest as in A)"
+                else f" (B's ideal: A's compute × {factor:.3g}, {_transfer_text(data)}, the rest as in A)"
             )
             + ", "
             + ", ".join(
@@ -2602,7 +2898,9 @@ def compare_findings(result: dict[str, Any]) -> list[dict[str, str]]:
                     data["non_layer"],
                 ),
             ):
-                group_a = _group_values(ideal_values(values["a"], result["factor"]))
+                group_a = _group_values(
+                    ideal_values(values["a"], result["factor"], data["comm_scale"])
+                )
                 group_b = _group_values(values["b"])
                 moved = {group: group_b[group] - group_a[group] for group in group_a}
                 detail = ", ".join(
@@ -2799,6 +3097,8 @@ _BENCH_FIELDS = {
     "tpot_ms_mean": r"Mean TPOT \(ms\):\s+([\d.]+)",
     "tpot_ms_median": r"Median TPOT \(ms\):\s+([\d.]+)",
     "itl_ms_mean": r"Mean ITL \(ms\):\s+([\d.]+)",
+    "itl_ms_median": r"Median ITL \(ms\):\s+([\d.]+)",
+    "generated": r"Total generated tokens:\s+([\d.]+)",
 }
 
 
@@ -2830,17 +3130,24 @@ def _config_digest(value: Any) -> str:
 DTYPE_BYTES = {"bfloat16": 2, "float16": 2, "float32": 4, "float8_e4m3fn": 1}
 
 
+def warmed_up(run_dir: Path) -> bool:
+    try:
+        log = (Path(run_dir) / "vap_log.txt").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return False
+    return "Warm-up finished" in log
+
+
 def run_model_info(run_dir: Path) -> dict[str, Any]:
     """Model, parallel layout, decode concurrency and decoder layer count from
     a VAP run's config.json, the model's Hugging Face config.json and the
     benchmark log."""
     timed, identity = _benchmark_record(run_dir, "vllm_bench.log")
     profiled, profile_id = _benchmark_record(run_dir, "vllm_bench_profile.log")
-    separate = bool(
-        timed.get("output_tok_s")
-        and profiled.get("output_tok_s")
-        and identity != profile_id
-    )
+    # The capture load may be cut short, so its log need not contain a summary.
+    separate = bool(timed.get("output_tok_s") and profile_id and identity != profile_id)
     info: dict[str, Any] = {
         "model": None,
         "tensor_parallel": None,
@@ -2863,6 +3170,9 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         deploy = config.get("vllm_deploy_cfg") or {}
         bench = config.get("vllm_bench_cfg") or {}
         container = config.get("container_cfg") or {}
+        profile = config.get("profiler_cfg") or {}
+        if profile.get("enable", True) and profile.get("capture_mode") == "mixed":
+            info["mixed_request_rate"] = profile.get("mixed_request_rate", 50)
         if "--profile" in bench:
             info["timing_source"] = "profiled"
         elif timed and (config.get("profiler_cfg") or {}).get("enable") is False:
@@ -2884,6 +3194,11 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
             )
             if key in bench
         }
+        # The default of vllm bench serve.
+        info["workload"].setdefault("--seed", 0)
+        # Without it the first wave also measured the compiling of the kernels.
+        if warmed_up(run_dir):
+            info["workload"]["warm-up"] = "yes"
         ignored = {
             "--save-result",
             "--save-detailed",
@@ -2924,8 +3239,12 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
             - {"--host", "--port", "--dtype", "--kv-cache-dtype", "--quantization"}
         ):
             info["deployment"][key] = _config_digest(deploy[key])
-        for key in container.keys() - info["deployment"].keys():
+        for key in container.keys() - info["deployment"].keys() - {"env_vars"}:
             info["deployment"][f"container.{key}"] = _config_digest(container[key])
+        # Names are shown, values may be secrets.
+        for key, value in (container.get("env_vars") or {}).items():
+            if key != "VLLM_USE_V2_MODEL_RUNNER":
+                info["deployment"][f"env.{key}"] = _config_digest(value)
         for key in ("distributed_cfg", "model_cfg"):
             info["deployment"][key] = _config_digest(config.get(key))
         tp, pp, dp, ep = parallel_sizes(deploy)
@@ -2940,8 +3259,12 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         ]
         known = [value for value in limits if value]
         info["concurrency"] = min(known) if known else None
-        model_dir = Path(model_cfg["model_path"]) / model_cfg["model_name"]
-        hf_config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+        # A run on another machine brings its model description back with it.
+        source = Path(run_dir) / "model_config.json"
+        if not source.is_file():
+            model_dir = Path(model_cfg["model_path"]) / model_cfg["model_name"]
+            source = model_dir / "config.json"
+        hf_config = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, ValueError, KeyError, TypeError):
         return info
     for section in (
@@ -2953,14 +3276,29 @@ def run_model_info(run_dir: Path) -> dict[str, Any]:
         if isinstance(layers, int) and layers > 0:
             info["num_layers"] = layers
             dtype = str(
-                section.get("torch_dtype") or hf_config.get("torch_dtype") or ""
+                section.get("torch_dtype")
+                or section.get("dtype")
+                or hf_config.get("torch_dtype")
+                or hf_config.get("dtype")
+                or ""
+            )
+            heads, hidden = (
+                section.get(k) for k in ("num_attention_heads", "hidden_size")
             )
             info["model_shape"] = {
+                "head_dim": section.get("head_dim")
+                or (hidden // heads if heads and hidden else None),
+                "experts": section.get("num_experts")
+                or section.get("num_local_experts")
+                or section.get("n_routed_experts"),
                 "hidden_size": section.get("hidden_size"),
                 "attention_heads": section.get("num_attention_heads"),
                 "kv_heads": section.get("num_key_value_heads")
                 or section.get("num_attention_heads"),
                 "dtype_bytes": DTYPE_BYTES.get(dtype.replace("torch.", "")),
+                "experts_per_token": section.get("num_experts_per_tok"),
+                "expert_width": section.get("moe_intermediate_size"),
+                "layer_types": section.get("layer_types"),
             }
             break
     return info
@@ -3376,8 +3714,8 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
         lines += [f"## Phase `{phase}` (µs per generated token, mean over GPUs)", ""]
         if not same:
             lines += [
-                f"B's ideal is A's compute × {result['factor']:.3g} (more GPUs share it) plus A's "
-                "communication, pipeline wait and idle (every GPU still spends them): "
+                f"B's ideal is A's compute × {result['factor']:.3g} (more GPUs share it), {_transfer_text(data)}, plus A's "
+                "waiting, pipeline wait and idle: "
                 f"{data['ideal_us']:.1f} µs per token, at best {data['best_speedup']:.2f}x faster than A; "
                 f"linear scaling would need {data['linear_us']:.1f} µs.",
                 "",
@@ -3513,7 +3851,9 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
                     f"S{row['stage']}",
                     row["values"]["gemm"],
                     row["values"]["attention"],
-                    row["values"]["other"]
+                    row["values"]["moe"]
+                    + row["values"]["linear"]
+                    + row["values"]["other"]
                     + row["values"]["memcpy"]
                     + row["values"]["overlap"],
                     row["values"]["comm_xfer"] + row["values"]["comm_unmatched"],
@@ -3662,6 +4002,7 @@ def comparison_appendix(result: dict[str, Any]) -> list[str]:
 def render_compare_markdown(result: dict[str, Any]) -> str:
     lines = [f"# {comparison_title(result)}", "", "## Findings", ""]
     lines += [f"- {item['text']}" for item in compare_findings(result)]
+    lines += gap.markdown(result.get("gap"))
     for phase, data in result["phases"].items():
         if wf := data.get("waterfall"):
             lines.extend(
@@ -4056,6 +4397,8 @@ def compare_summary(
                 "round_us",
                 "speedup",
                 "ideal_speedup",
+                "comm_scale",
+                "comm_source",
                 "scaling_efficiency",
                 "linear_us",
                 "ideal_us",
@@ -4079,7 +4422,7 @@ def compare_summary(
                 {side: derived_metrics(values[side]) for side in ("a", "b")}
                 | {
                     "ideal": derived_metrics(
-                        ideal_values(values["a"], result["factor"])
+                        ideal_values(values["a"], result["factor"], data["comm_scale"])
                     )
                 }
             )
@@ -4142,14 +4485,15 @@ def compare_summary(
         "change_definition": (
             "B - A"
             if result["mode"] == "same_gpus"
-            else f"B - ideal (A's compute x {result['factor']:.4g}; communication, "
-            "pipeline wait and idle as in A)"
+            else f"B - ideal (A's compute x {result['factor']:.4g}; transfers x comm_scale; "
+            "waiting, pipeline wait and idle as in A)"
         ),
         "factor": result["factor"],
         "a": result["a"],
         "b": result["b"],
         "findings": compare_findings(result),
         "paired_throughput": result.get("paired_throughput"),
+        "gap": _rounded(result.get("gap"), 4),
         "phases": phases,
     }
 
@@ -4206,7 +4550,10 @@ def analyze_run(
             tp or topology.tp, pp or topology.pp, topology.dp, topology.ep
         )
     layout = Layout(num_layers, comms_per_layer, pre_comms)
-    result = analyze(files, layout, topology, violation_tolerance_us)
+    facts = run_facts.read(profile_dir.resolve().parent)
+    result = analyze(
+        files, layout, topology, violation_tolerance_us, facts.get("exchange")
+    )
     result["meta"].update(
         trace_dir=str(profile_dir),
         timeline=timeline,
@@ -4214,11 +4561,13 @@ def analyze_run(
         concurrency=info["concurrency"],
         bench=info["bench"],
         bench_profiled=info["bench_profiled"],
+        mixed_request_rate=info.get("mixed_request_rate"),
         timing_source=info["timing_source"],
         measurement_id=info["measurement_id"],
         workload=info["workload"],
         deployment=info["deployment"],
         model_shape=info["model_shape"],
+        facts=facts,
     )
     outputs = write_analysis(result, out or profile_dir / "attribution")
     return result, outputs

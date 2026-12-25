@@ -29,6 +29,17 @@ CREATE TABLE IF NOT EXISTS pending_actions (
     tool_calls TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS summaries (
+    conversation_id TEXT PRIMARY KEY,
+    through INTEGER NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS results (
+    conversation_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, call_id)
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     conversation_id TEXT,
@@ -58,6 +69,8 @@ class AgentStore:
                 ("messages", "conversation_id"),
                 ("pending_actions", "conversation_id"),
                 ("events", "conversation_id"),
+                ("summaries", "conversation_id"),
+                ("results", "conversation_id"),
                 ("conversations", "id"),
             ):
                 db.executemany(
@@ -92,6 +105,56 @@ class AgentStore:
                 (conversation_id,),
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
+
+    def load_recent(
+        self, conversation_id: str
+    ) -> tuple[str, list[tuple[int, dict[str, Any]]]]:
+        """The summary of the older messages, and the numbered messages after it."""
+        with self._lock, closing(self._connect()) as db:
+            through, text = db.execute(
+                "SELECT through, text FROM summaries WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone() or (-1, "")
+            rows = db.execute(
+                "SELECT seq, message FROM messages WHERE conversation_id = ? AND seq > ?"
+                " ORDER BY seq",
+                (conversation_id, through),
+            ).fetchall()
+        return text, [(seq, json.loads(message)) for seq, message in rows]
+
+    def save_summary(self, conversation_id: str, through: int, text: str) -> None:
+        with self._lock, closing(self._connect()) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO summaries (conversation_id, through, text)"
+                " VALUES (?, ?, ?)",
+                (conversation_id, through, text),
+            )
+
+    def save_result(self, conversation_id: str, call_id: str, content: str) -> None:
+        with self._lock, closing(self._connect()) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO results (conversation_id, call_id, content)"
+                " VALUES (?, ?, ?)",
+                (conversation_id, call_id, content),
+            )
+
+    def load_result(self, conversation_id: str, call_id: str) -> str | None:
+        """The whole answer of one tool call of this conversation."""
+        with self._lock, closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT content FROM results WHERE conversation_id = ? AND call_id = ?",
+                (conversation_id, call_id),
+            ).fetchone()
+        if row:
+            return row[0]
+        return next(
+            (
+                message["content"]
+                for message in self.load_messages(conversation_id)
+                if message.get("tool_call_id") == call_id
+            ),
+            None,
+        )
 
     def append_messages(
         self, conversation_id: str, messages: list[dict[str, Any]]

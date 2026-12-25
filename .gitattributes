@@ -1,5 +1,6 @@
 *.sh text eol=lf
-*.tsx text eol=lf
-*.ts text eol=lf
 *.mjs text eol=lf
-public/library.js text eol=lf linguist-generated=true
+*.cjs text eol=lf
+public/scene.js text eol=lf linguist-generated=true
+*.xz binary
+*.gz binary

@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from vap.server import library, settings, trace_import
+from vap.server import events, library, settings, trace_import
 from vap.server.analysis import list_profile_runs
 
 
@@ -50,19 +50,29 @@ class LibraryTest(unittest.TestCase):
             d["comparison"]["phases"]["source"]["timeline"]["b"]["window_us"], 10
         )
         self.assertFalse(list_profile_runs({}, workspace=True)["runs"][0]["compare"])
-        with self.assertRaises(ValueError):
-            library.from_measurements(
-                dict(hardware="gpu", runs=[dict(run=r.name, repeat="p1")])
-            )
 
-    def test_catalog_includes_workspace_metadata_without_changing_the_agent_contract(
-        self,
-    ):
+    def test_trace_for_perfetto(self):
+        run = self.upload(self.data)["run"]
+        d = library.layers(dict(run_dir=run, workspace=True))
+        self.assertEqual(d["merged_traces"], {"b": False})
+        version = d["trace_versions"]["b"]
+        one = events.trace_file(dict(run=run, file_index=0, version=version))
+        self.assertEqual(one.read_bytes(), self.data)
+        with self.assertRaises(ValueError):
+            events.trace_file(dict(run=run))
+        with self.assertRaises(ValueError):
+            events.trace_file(dict(run=run, file_index=1, version=version))
+        with self.assertRaises(ValueError):
+            events.trace_file(dict(run="../" + run))
+        merged = one.parent / "x-merged_trace.json.gz"
+        merged.write_bytes(gzip.compress(self.data))
+        self.assertEqual(events.trace_file(dict(run=run)).name, merged.name)
+
+    def test_workspace_metadata_does_not_change_the_agent_contract(self):
         self.upload(self.data)
-        catalog = library.catalog()
-        self.assertEqual(len(catalog["runs"]), 1)
-        self.assertFalse(catalog["runs"][0]["timed"])
-        self.assertFalse(catalog["runs"][0]["compare"])
+        (row,) = list_profile_runs({}, workspace=True)["runs"]
+        self.assertFalse(row["timed"])
+        self.assertFalse(row["compare"])
         self.assertNotIn("timed", list_profile_runs({})["runs"][0])
 
     def test_transport_independent_import_and_short_body_cleanup(self):
@@ -76,7 +86,7 @@ class LibraryTest(unittest.TestCase):
             io.BytesIO(self.data), len(self.data), logs=other, name="trace.json"
         )
         self.assertTrue((other / result["run"]).is_dir())
-        self.assertFalse(library.catalog()["runs"])
+        self.assertFalse(list_profile_runs({})["runs"])
 
     def test_zip(self):
         b = io.BytesIO()
@@ -99,11 +109,3 @@ class LibraryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.upload(b.getvalue(), "test.zip")
         self.assertFalse(list(self.logs.iterdir()))
-
-    def test_saved_report(self):
-        reports = self.logs.parent / "reports"
-        reports.mkdir()
-        (reports / "one.json").write_text('{"schema_version":1}')
-        self.assertEqual(library.read_report("one.json")["schema_version"], 1)
-        with self.assertRaises(ValueError):
-            library.read_report("../reports/one.json")

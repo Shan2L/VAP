@@ -278,7 +278,7 @@ class ScalingTest(unittest.TestCase):
         first, last = g["comparisons"]
         self.assertNotIn("decode_delta_ms", first)
         self.assertIn("Unequal active", str(first["findings"]))
-        self.assertAlmostEqual(last["decode_delta_ms"]["comm_xfer"], 0.2)
+        self.assertAlmostEqual(last["decode_delta_ms"]["comm_xfer"], 0.1)
         self.assertAlmostEqual(last["decode_delta_ms"]["attention"], 0)
 
     def test_one_output_token_keeps_throughput_only(self):

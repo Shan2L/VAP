@@ -622,6 +622,13 @@ class TorchProfilingPipeline(Pipeline):
         self.benchmark.run()
         if not self.profiler.enabled:
             return
+        if self.config.profiler_cfg.capture_mode != "manual":
+            logger.info(
+                "vLLM Bench controls the %s capture window",
+                self.config.profiler_cfg.capture_mode,
+            )
+            self.benchmark.run_profiled()
+            return
         self.profiler.start()
         workload_error: BaseException | None = None
         try:

@@ -99,9 +99,9 @@ def system_prompt(language: str) -> str:
         "(the time in which every running sequence decodes one token; comparable to "
         "TPOT; pipeline-parallel decode needs one engine step per micro-batch). With "
         "the same GPU count, change = B - A; with different GPU counts, change = "
-        "B - B's ideal: A's compute x gpus_A / gpus_B (more GPUs share it) plus A's "
-        "communication, pipeline wait and idle, which every GPU still spends (TP sends "
-        "the same all-reduces of the same size per token at any TP size). 'ideal_us' is "
+        "B - B's ideal: A's compute x gpus_A / gpus_B (more GPUs share it), A's "
+        "transfers x 'comm_scale' (a ring over more GPUs moves more data per GPU for the "
+        "same all-reduce), and A's waiting, pipeline wait and idle. 'ideal_us' is "
         "that ideal time per token and 'best_speedup' the speedup it allows; "
         "'linear_us' and 'ideal_speedup' describe perfect linear scaling, which A's "
         "communication and idle make unreachable. 'pillars' "
@@ -311,17 +311,15 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
             "最上面一组是每个 token 的总时间，下面每组是一类时间，各类加起来正好等于总时间。"
             "每组两条：上面淡色的是 A 的实测，下面实色的是 B 的实测；实线是 B 的理想值。"
             f"计算可以分给更多 GPU，理想值是 A 的计算 × {share}；"
-            "通信、流水线等待和空闲是每张 GPU 都要花的时间，不会因为 GPU 变多而减少"
-            "（TP 下每个 token 的 all-reduce 次数和每次的数据量都与 GPU 数无关），理想值就是 A 的值。"
-            f"总时间一组另有一条虚线，是完美线性扩展（A × {share}），虚线到实线之间是 A 中不能分摊的时间，再多的 GPU 也省不掉。"
+            f"{_transfer_note(p, True)}；等待、流水线等待和空闲没有模型，理想值沿用 A 的值。"
+            f"总时间一组另有一条虚线，是完美线性扩展（A × {share}），虚线到实线之间是不能分摊的时间，再多的 GPU 也省不掉。"
             "B 超过实线的红色斜线是真正的扩展损失，各类的红色部分加起来等于总时间的红色部分；低于实线的绿色虚框表示比理想值还好。"
             if zh
             else "The top group is the time per token; each group below is one kind of time, and the kinds add up to the total. "
             "Each group has two bars, A's measurement on top (faded) and B's below (solid); the solid line is B's ideal. "
-            f"More GPUs share the compute, so its ideal is A's compute × {share}; communication, pipeline wait and idle are spent "
-            "by every GPU and do not shrink with more GPUs (TP sends the same all-reduces of the same size per token at any TP "
-            "size), so their ideal is A's value. The total also has a dashed line at perfect linear scaling "
-            f"(A × {share}); between the dashed and the solid line is the time of A that cannot be shared, which no number "
+            f"More GPUs share the compute, so its ideal is A's compute × {share}; {_transfer_note(p, False)}; waiting, pipeline "
+            "wait and idle have no model and keep A's value. The total also has a dashed line at perfect linear scaling "
+            f"(A × {share}); between the dashed and the solid line is time that cannot be shared, which no number "
             "of GPUs removes. The hatched red part of B beyond the solid line is the real scaling loss, and the red parts of "
             "the kinds add up to the total's; a dashed green box means better than the ideal."
         )
@@ -377,12 +375,12 @@ def _bridge_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str
             )
             reading.append(
                 f"完美线性扩展做不到：A 的 {_ms(ta_us)} 中只有计算 {_ms(pillars['a']['compute'])} 能分给更多 GPU，"
-                f"{listed_fixed} 每张 GPU 都要花。即使计算完美缩到 ×{factor:.2f}、其余不变，B 也要 {_ms(ideal_us)}，"
+                f"{listed_fixed} 每张 GPU 都要花。即使计算完美缩到 ×{factor:.2f}，{_transfer_note(p, True)}，B 也要 {_ms(ideal_us)}，"
                 f"最多快 {p['best_speedup']:.2f}×。"
                 if zh
                 else f"Perfect linear scaling is out of reach: of A's {_ms(ta_us)} only the compute ({_ms(pillars['a']['compute'])}) "
                 f"can be shared by more GPUs, every GPU still spends {listed_fixed}. Even with the compute cut to "
-                f"×{factor:.2f} and the rest unchanged, B would need {_ms(ideal_us)}, at best {p['best_speedup']:.2f}x faster."
+                f"×{factor:.2f} ({_transfer_note(p, False)}), B would need {_ms(ideal_us)}, at best {p['best_speedup']:.2f}x faster."
             )
         items = []
         for name in shown:
@@ -502,7 +500,10 @@ def _compute_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[st
     rk = _ratio(work["b"]["kv_share"], work["a"]["kv_share"])
     gemm = (rounds["a"]["gemm"], rounds["b"]["gemm"])
     attn = (rounds["a"]["attention"], rounds["b"]["attention"])
-    other = tuple(rounds[s]["other"] + rounds[s]["memcpy"] for s in ("a", "b"))
+    other = tuple(
+        sum(rounds[s][c] for c in ("moe", "linear", "other", "memcpy"))
+        for s in ("a", "b")
+    )
     rg, ra = _ratio(gemm[1], gemm[0]), _ratio(attn[1], attn[0])
     reading.append(
         f"实测每张 GPU 每个 token：GEMM {_ms(gemm[0])} → {_ms(gemm[1])}（{_x(rg)}，权重读取量 {_x(rw)}），"
@@ -678,12 +679,13 @@ def _communication_notes(
                 reading.append(text)
     if data["mode"] != "same_gpus" and layer["a"] and layer["b"]:
         reading.append(
-            "GPU 变多后，每张卡每个 token 仍要做同样次数、同样数据量的 all-reduce（数据量取决于每步序列数和 hidden size，"
-            "与 TP 大小无关），通信分摊不到更多 GPU 上，所以它的理想值就是 A 的值；参与的 GPU 越多，单次 all-reduce 通常越慢。"
+            "GPU 变多后，每个 token 仍要做同样次数、同样大小的 all-reduce（大小取决于每步 token 数和 hidden size，"
+            "与 TP 大小无关）。但环形 all-reduce 中每张卡要收发 2(p−1)/p 倍的数据，p 是卡数，"
+            f"所以卡越多，单次传输本来就越慢；这里{_transfer_note(p, True)}。"
             if zh
-            else "With more GPUs every GPU still runs as many all-reduces of the same size per token (the size depends on "
-            "the sequences per step and the hidden size, not on the TP size): communication is not shared by the GPUs, so "
-            "its ideal is A's value, and more GPUs per all-reduce usually make each call slower."
+            else "With more GPUs a token still needs as many all-reduces of the same size (the tokens per step and the "
+            "hidden size set it, not the TP size). But on a ring every GPU moves 2(p-1)/p times that size, with p GPUs, "
+            f"so each transfer is expected to take longer; here {_transfer_note(p, False)}."
         )
     others = [
         row
@@ -839,6 +841,27 @@ def _timeline_notes(
     return {"what": what, "reading": reading}
 
 
+def _transfer_note(p: dict[str, Any], zh: bool) -> str:
+    """The assumed transfer time of B's ideal and what it rests on."""
+    scale = p["comm_scale"]
+    if scale is None:
+        return (
+            "通信传输无法估算，暂按 A 的值"
+            if zh
+            else "transfers cannot be estimated and keep A's value"
+        )
+    basis = {
+        "measured": ("按这台机器的实测", "measured on this machine"),
+        "fit": ("按这台机器实测的拟合", "fitted to measurements of this machine"),
+        "ring": ("按环形通信的数据量", "from the data volume of a ring"),
+    }.get(p["comm_source"], ("TP 卡数相同", "same TP size"))
+    return (
+        f"通信传输 ×{scale:.2f}（{basis[0]}）"
+        if zh
+        else f"transfers ×{scale:.2f} ({basis[1]})"
+    )
+
+
 def _layer_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str, Any]:
     what = (
         "每层占每个 token 的时间：这一层在所在 stage 的 GPU 上的时间 × 该 stage 占全部 GPU 的比例。所有层加上层外部分"
@@ -873,7 +896,7 @@ def _layer_notes(data: dict[str, Any], p: dict[str, Any], zh: bool) -> dict[str,
                 parts["outside"],
             ),
         ):
-            group_a = ta._pillars(ta.ideal_values(values["a"], factor))
+            group_a = ta._pillars(ta.ideal_values(values["a"], factor, p["comm_scale"]))
             group_b = ta._pillars(values["b"])
             moved = {name: group_b[name] - group_a[name] for name in group_a}
             top = [
@@ -1058,9 +1081,9 @@ def rule_narrative(data: dict[str, Any], language: str) -> str:
     else:
         head += [
             (
-                f"理想值（计算 ×{factor:.3g}，其余同 A）"
+                f"理想值（计算 ×{factor:.3g}，传输按通信模型，其余同 A）"
                 if zh
-                else f"Ideal B (compute ×{factor:.3g}, rest as in A)"
+                else f"Ideal B (compute ×{factor:.3g}, transfers by model, rest as in A)"
             ),
             "B − 理想值" if zh else "B − ideal",
         ]

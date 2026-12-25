@@ -15,8 +15,14 @@ from urllib.parse import urlencode
 from vap.agent.runtime import AGENT_MODEL
 from vap.analysis import attribution as ta
 from vap.analysis import report as ar
+from vap.analysis import run_facts
+from vap.analysis import runtime as run_state
 from vap.analysis import tuning_evidence
+from vap.analysis.breakdown import phase_breakdown
 from vap.analysis.trace_identity import trace_signature, trace_version
+from vap.postprocess.phases import coverage, read_coverage
+from vap.postprocess.trace import find_merged_trace
+from vap.remote import machine
 from vap.server import settings
 from vap.server.artifacts import read_current_log_file
 from vap.server.artifacts import resolve_profile_archive_run_dir as resolve_run_dir
@@ -121,7 +127,10 @@ def run_attribution(
         )
     if cached is not None and cached.get("meta", {}).get("timeline") != timeline:
         cached = None
-    result = cached or ta.analyze(trace_files, layout, topology)
+    facts = run_facts.read(run_dir)
+    result = cached or ta.analyze(
+        trace_files, layout, topology, manager=facts.get("exchange")
+    )
     if (
         ta.select_trace_files(profile_dir) != (trace_files, timeline)
         or trace_signature(trace_files) != signature
@@ -138,11 +147,18 @@ def run_attribution(
         concurrency=info["concurrency"],
         bench=info["bench"],
         bench_profiled=info["bench_profiled"],
+        mixed_request_rate=info.get("mixed_request_rate"),
         timing_source=info["timing_source"],
         measurement_id=info["measurement_id"],
         workload=info["workload"],
         deployment=info["deployment"],
         model_shape=info["model_shape"],
+        facts=facts,
+    )
+    # Counts come from this analysis, including for runs predating capture modes.
+    mode = (read_coverage(run_dir) or {}).get("mode", "manual")
+    result["meta"]["phase_coverage"] = coverage(
+        mode, result["meta"].get("phase_counts", {})
     )
     tuning_evidence.refresh_impact(run_dir, result)
     outputs = ta.write_analysis(result, run_dir / "attribution")
@@ -167,6 +183,7 @@ def single_workspace(result):
             timeline={"b": phase.get("token_timeline")},
             diagnostics={"b": phase.get("diagnostics")},
             ranks={"b": ta._rank_rows(phase, ta.steps_per_round(result, name))},
+            breakdown=phase_breakdown(result, name),
         )
     return dict(
         single=True,
@@ -175,6 +192,7 @@ def single_workspace(result):
         comparison_issues=[],
         comparison=dict(b=ta.run_header(result), phases=phases),
         trace_versions={"b": trace_version(meta["trace_signature"])},
+        merged_traces={"b": find_merged_trace(meta["trace_dir"]) is not None},
     )
 
 
@@ -197,12 +215,41 @@ def analyze_run(args: dict[str, Any]) -> tuple[dict[str, Any], Path]:
     workspace = args.get("workspace") is True
     if workspace:
         payload.update(single_workspace(result))
+        payload["runtime"] = {"b": run_state.series(run_dir)}
     tuning = tuning_evidence.summary(
         run_dir, result["meta"]["trace_signature"], full=workspace
     )
     if tuning:
         payload["autotune"] = {"b": tuning} if workspace else tuning
     return payload, Path(outputs["markdown"])
+
+
+def _place(run_dir: Path) -> tuple[str | None, str | None, list[str]]:
+    try:
+        config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+        box = config["container_cfg"]
+        image = f"{box['image_name']}:{box['image_tag']}"
+        cards = [d for d in box.get("devices") or [] if "renderD" in d]
+        return config.get("host"), image, cards
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None, []
+
+
+def _cards_state(host: str | None, image: str | None, cards: list[str]) -> dict | None:
+    tested = machine.state(host, cards)
+    checked = machine.find(host, image, cards) if tested else None
+    return tested | {"rccl": checked} if tested and checked else tested
+
+
+def _profiles(base_dir: Path, target_dir: Path) -> tuple[dict | None, tuple]:
+    """Communication measured with the image both runs used, and the state of the
+    cards of each run from the hardware test."""
+    places = _place(base_dir), _place(target_dir)
+    state = tuple(_cards_state(*place) for place in places)
+    (host, image, cards), other = places
+    if (host, image) != other[:2]:
+        return None, state
+    return machine.find(host, image, [*cards, *other[2]]), state
 
 
 def _compare_pair(args: dict[str, Any]) -> dict[str, Any]:
@@ -215,9 +262,12 @@ def _compare_pair(args: dict[str, Any]) -> dict[str, Any]:
     base_dir, target_dir = resolve_run_dir(base_raw), resolve_run_dir(target_raw)
     if base_dir == target_dir:
         raise ValueError("base_run and target_run must name different runs")
+    for directory in (base_dir, target_dir):
+        if (directory / "remote.json").is_file():
+            raise ValueError(f"Run {directory.name} has not finished yet")
     base, base_outputs, base_cached = run_attribution(base_dir, args)
     target, target_outputs, target_cached = run_attribution(target_dir, args)
-    comparison = ta.compare(base, target)
+    comparison = ta.compare(base, target, *_profiles(base_dir, target_dir))
     stem = "compare_vs_" + re.sub(r"[^A-Za-z0-9_.-]", "_", base_dir.name)
     outputs = ta.write_compare(comparison, target_dir / "attribution", stem)
     return {
@@ -284,11 +334,19 @@ def compare_two_runs(
         payload["autotune"] = tuning
     if workspace:
         comparison = payload["comparison"]
+        payload["runtime"] = {
+            "a": run_state.series(base_dir),
+            "b": run_state.series(target_dir),
+        }
         payload["comparison_issues"] = ta.comparison_issues(
             comparison["a"], comparison["b"]
         )
         payload["trace_versions"] = {
             side: trace_version(pair[key]["meta"]["trace_signature"])
+            for side, key in (("a", "base"), ("b", "target"))
+        }
+        payload["merged_traces"] = {
+            side: find_merged_trace(pair[key]["meta"]["trace_dir"]) is not None
             for side, key in (("a", "base"), ("b", "target"))
         }
         payload["clock_sources"] = {

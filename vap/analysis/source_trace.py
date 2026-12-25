@@ -1,7 +1,9 @@
 """Build a timeline without assigning synthetic vLLM steps to raw GPU events."""
 
 from vap.analysis import attribution as ta
+from vap.analysis.breakdown import source_breakdown
 from vap.analysis.trace_identity import trace_signature, trace_version
+from vap.postprocess.trace import find_merged_trace
 
 
 def source_workspace(run, meta):
@@ -13,6 +15,7 @@ def source_workspace(run, meta):
         raise ValueError("Trace 文件不可用")
     sig = trace_signature(files)
     tracks = []
+    steps = []
     count = 0
     duration = 0
     for i, file in enumerate(files):
@@ -24,6 +27,7 @@ def source_workspace(run, meta):
         if hi <= lo:
             raise ValueError("Trace 时间范围无效")
         span = ta.Step("source", lo, hi, False, r.kernels)
+        steps.append(span)
         spans = ta.timeline_spans(ta.step_intervals(span, {}, {}), lo, hi)
         tracks.append(
             dict(rank=r.rank, stage=0, file_index=i, origin_us=lo, spans=spans)
@@ -57,6 +61,7 @@ def source_workspace(run, meta):
         comparison_issues=[],
         downloads=[],
         trace_versions={"b": trace_version(sig)},
+        merged_traces={"b": find_merged_trace(run / "vllm-profile") is not None},
         comparison=dict(
             b=dict(run=run.name, model=meta["name"], parallel=""),
             phases=dict(
@@ -65,6 +70,7 @@ def source_workspace(run, meta):
                     timeline={"b": t},
                     diagnostics={"b": None},
                     ranks={"b": []},
+                    breakdown=source_breakdown(steps),
                 )
             ),
         ),

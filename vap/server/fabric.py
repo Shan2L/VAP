@@ -10,14 +10,26 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vap.clock_probe.execution.host import ssh_command
-from vap.server import settings
+from vap.remote import known, ssh
+from vap.server import machines, settings
 
 HEAD = socket.gethostname()
 MAX_NODES = 32
+
+
+def control_only():
+    """Windows and WSL are control hosts only."""
+    if sys.platform == "win32":
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        return False
 
 
 def info():
@@ -33,6 +45,9 @@ def info():
     ]
     return {
         "head": HEAD,
+        "machines": list(ssh.machines()),
+        "known": machines.listing(),
+        "control_only": control_only(),
         "roots": list(
             dict.fromkeys(r for r in roots if r and r.startswith("/") and r.strip("/"))
         ),
@@ -82,8 +97,13 @@ def endpoints(body):
 
 
 def discover(body):
-    nodes, key = endpoints(body)
     kind = body.get("kind")
+    single = isinstance(body.get("nodes"), list) and len(body["nodes"]) == 1
+    single = single and not body.get("workers")
+    if single:
+        nodes, key = [ssh.resolve(body["nodes"][0])], None
+    else:
+        nodes, key = endpoints(body)
     path = body.get("root", "")
     if kind not in ("gpu", "models"):
         raise ValueError("未知探测类型")
@@ -97,8 +117,19 @@ def discover(body):
     payload = {
         "kind": kind,
         "root": path if kind == "models" else "",
-        "allowed": info()["roots"],
+        "allowed": [path] if single and not ssh.is_local(nodes[0]) else info()["roots"],
     }
+    if single:
+        reply = query_machine(nodes[0], payload)
+        if reply.get("gpus"):
+            card = reply["gpus"][0]
+            facts = {
+                "card": card.get("name") or card.get("gfx"),
+                "memory": card.get("total"),
+            }
+            facts |= {"cards": len(reply["gpus"]), "last": time.time()}
+            known.save(nodes[0], **facts)
+        return [reply]
     with ThreadPoolExecutor(max_workers=min(len(nodes), 6)) as pool:
         return list(pool.map(lambda host: query(host, key, payload), nodes))
 
@@ -111,6 +142,24 @@ def sample(body):
     if nodes[1] == HEAD:
         raise ValueError("主节点应排在第一位")
     return link_pair(*nodes, key)
+
+
+def query_machine(host, payload):
+    if payload["kind"] == "gpu" and host == ssh.short(HEAD) and control_only():
+        return {"gpus": [], "error": "控制端不探测本机 GPU，请选择远端实验节点"}
+    program = PROBE + "\nrun(json.loads(" + repr(json.dumps(payload)) + "))\n"
+    try:
+        reply = ssh.run(
+            host,
+            ["python3", "-"],
+            data=program.encode(),
+            timeout=20 if payload["kind"] == "gpu" else 60,
+        )
+        return json.loads(reply)
+    except ConnectionError as e:
+        return {"error": str(e), "sign_in": isinstance(e, ssh.SignInNeeded)}
+    except (ssh.CommandFailed, ValueError):
+        return {"error": "这台机器需要可用的 Python 3"}
 
 
 def query(host, key, payload):
@@ -141,8 +190,68 @@ PROBE = r"""
 import os, json, re, stat
 from pathlib import Path
 
+def read(path):
+    try:
+        return Path(path).read_text(errors='replace').strip()
+    except OSError:
+        return ''
+
+def numa(path):
+    # The node is written on the PCI device, some levels above a disk.
+    for folder in [path]+list(path.parents)[:6]:
+        value=read(folder/'numa_node')
+        if value:
+            return int(value) if value.isdigit() else None
+    return None
+
+def threads(cpulist):
+    return sum(int(p.split('-')[-1])-int(p.split('-')[0])+1 for p in cpulist.split(',') if p)
+
+def kibibytes(text, name):
+    found=re.search(name+r':\s+([0-9]+) kB',text)
+    return int(found.group(1))*1024 if found else None
+
+def host():
+    nodes=[]
+    for folder in Path('/sys/devices/system/node').glob('node[0-9]*'):
+        nodes.append(dict(id=int(folder.name[4:]), threads=threads(read(folder/'cpulist')),
+                          memory=kibibytes(read(folder/'meminfo'),'MemTotal')))
+    text=read('/proc/meminfo')
+    if not nodes:
+        nodes=[dict(id=0,threads=os.cpu_count(),memory=kibibytes(text,'MemTotal'))]
+    disks=[]
+    for folder in sorted(Path('/sys/block').glob('*')):
+        size=read(folder/'size')
+        if (folder/'device').exists() and size.isdigit() and int(size) and read(folder/'removable')!='1':
+            disks.append(dict(name=folder.name, model=read(folder/'device/model'), size=int(size)*512,
+                              numa=numa((folder/'device').resolve())))
+    cpu=re.search(r'model name\s*:\s*(.*)',read('/proc/cpuinfo'))
+    return dict(name=read('/sys/class/dmi/id/product_name'), cpu=cpu.group(1).strip() if cpu else '',
+                nodes=sorted(nodes,key=lambda n:n['id']), disks=disks, available=kibibytes(text,'MemAvailable'))
+
+def chips():
+    # Compute units and GPU generation by render node number.
+    found={}
+    for node in Path('/sys/class/kfd/kfd/topology/nodes').glob('*'):
+        values=dict(re.findall(r'^(\w+) ([0-9]+)$',read(node/'properties'),re.M))
+        version,per=int(values.get('gfx_target_version',0)),int(values.get('simd_per_cu',0))
+        if version and per:
+            found['renderD'+values.get('drm_render_minor','')]=dict(
+                gfx='gfx%d%x%x'%(version//10000,version//100%100,version%100), cu=int(values['simd_count'])//per,
+                  ecc=bool(int(values.get('capability',0)) & 0x100000))
+    return found
+
+def product(dev):
+    # Not every card is in this list.
+    key='%s,%s,'%(read(dev/'device')[2:].upper(),read(dev/'revision')[2:].upper())
+    for line in read('/usr/share/libdrm/amdgpu.ids').splitlines():
+        if re.sub(r'\s','',line).startswith(key):
+            return line.split(',',2)[2].strip()
+    return ''
+
 def devices():
     cards = []
+    known = chips()
     for node in sorted(Path('/sys/class/drm').glob('renderD*')):
         if not re.fullmatch(r'renderD[0-9]+',node.name):
             continue
@@ -160,8 +269,10 @@ def devices():
             continue
         path='/dev/dri/'+node.name
         cards.append(dict(path=path, used=number('mem_info_vram_used'), total=number('mem_info_vram_total'),
-                          util=number('gpu_busy_percent'), accessible=os.access(path,os.R_OK|os.W_OK)))
-    return dict(gpus=cards)
+                          util=number('gpu_busy_percent'), accessible=os.access(path,os.R_OK|os.W_OK),
+                          pci=dev.resolve().name, numa=numa(dev.resolve()), name=product(dev),
+                          **known.get(node.name,{})))
+    return dict(gpus=cards, host=host())
 
 def models(root, allowed):
     base=Path(root).resolve(strict=True)

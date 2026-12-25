@@ -1,0 +1,891 @@
+/* Single-run breakdown and trace lanes. Loaded after shell.css for its tokens. */
+.runtime {
+  flex: 1;
+  min-height: 330px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 22px 20px;
+}
+.runtime h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.runtime :is(h3, h4) small {
+  color: var(--vap-dim);
+  font-weight: 400;
+}
+.runtime i {
+  font-style: normal;
+}
+.rtNotesTitle {
+  margin: 18px 0 8px;
+  color: #ffb466;
+  font-size: 13px;
+  font-weight: 600;
+}
+.rtNotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rtNotes li {
+  padding: 8px 0;
+  border-top: 1px solid var(--vap-border);
+  color: #d3def3;
+  font-size: 13px;
+  line-height: 1.55;
+}
+#rtBody,
+.rtPane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#rtBody {
+  gap: 14px;
+}
+#rtBody > nav {
+  align-self: flex-start;
+  margin: 0;
+}
+.rtTiles {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 14px 30px;
+}
+.rtTile {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rtHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 24px;
+  white-space: nowrap;
+}
+.rtHead b {
+  color: var(--vap-dim);
+  font-weight: 500;
+}
+.rtHead span {
+  margin-left: 16px;
+}
+.rtHead strong {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rtHead small {
+  margin-left: 8px;
+  color: var(--vap-dim);
+}
+.rtPlot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #0b13224d;
+}
+.rtPlot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-bottom: 1px solid var(--vap-border);
+}
+.reading .rtPlot:after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--at);
+  border-left: 1px solid #fff8;
+  pointer-events: none;
+}
+.runtime output {
+  display: none;
+}
+.reading :is(.rtHead, .rtNow) i {
+  display: none;
+}
+.reading output {
+  display: block;
+}
+.rtBig {
+  flex: 1 1 0;
+  min-height: 70px;
+  display: flex;
+  flex-direction: column;
+}
+.rtBig polyline {
+  transition: opacity 0.15s;
+}
+.rtBig .faint {
+  opacity: 0.12;
+}
+.rtScale {
+  display: flex;
+  gap: 10px;
+  color: var(--vap-dim);
+  font-size: 12px;
+}
+.rtScale b {
+  color: var(--vap-text, #e6eefb);
+  font-weight: 500;
+}
+.runtime .rtCards {
+  width: 100%;
+  margin-top: 12px;
+  table-layout: auto;
+}
+.rtCards :is(th, td) {
+  padding: 5px 10px;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.rtCards th:first-child {
+  text-align: left;
+}
+.rtCards th > i {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+.rtCards th small {
+  margin-left: 6px;
+  color: var(--vap-dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+.runtime .rtCards td {
+  font-family: inherit;
+  font-weight: 400;
+}
+.rtCards thead button {
+  display: block;
+  margin-left: auto;
+  min-height: 24px;
+  padding: 0 0 2px;
+  text-align: right;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+}
+.rtCards thead button[aria-pressed="true"] {
+  border-color: #6be1c8;
+  color: #6be1c8;
+}
+.rtCards .rtOdd {
+  color: #ffb466;
+}
+.rtCards tbody tr {
+  cursor: default;
+}
+.rtLimit {
+  fill: none;
+  stroke: #ffb466;
+  stroke-dasharray: 4 4;
+  opacity: 0.7;
+}
+.rtPane[data-pane="requests"] {
+  gap: 22px;
+}
+.rtPhases {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rtPhases > div {
+  display: flex;
+  height: 22px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.runtime .rtKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 26px;
+  margin: 6px 0 10px;
+}
+.rtKey i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 2px;
+}
+.rtFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 22px 34px;
+}
+.runtime .rtFacts h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.runtime .rtFacts p {
+  margin: 5px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.runtime .rtAside {
+  margin: 0 0 8px;
+  color: var(--vap-dim);
+}
+.rtPane[data-pane="host"] .rtTiles {
+  max-height: 340px;
+}
+@media (max-height: 820px) {
+  .runtime,
+  #rtBody {
+    gap: 9px;
+  }
+  .runtime {
+    padding-block: 10px 12px;
+  }
+  .rtTiles {
+    gap: 8px 26px;
+  }
+  .rtCards :is(th, td) {
+    padding-block: 1px;
+    font-size: 12px;
+  }
+  .rtPane[data-pane="requests"] {
+    gap: 12px;
+  }
+}
+@media (max-width: 1450px) {
+  .rtCards :is(th, td) {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 850px) {
+  .rtTiles {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 110px;
+  }
+  .rtBig {
+    flex: none;
+    height: 170px;
+  }
+  .rtPane[data-pane="cards"] {
+    overflow-x: auto;
+  }
+}
+.gapBill table {
+  width: 100%;
+}
+.gapBill :is(td, tfoot th):not(:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+.gapBill td:last-child {
+  width: 30%;
+}
+.gapBill td i {
+  display: block;
+  height: 8px;
+  min-width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.bdHead {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px clamp(20px, 4vw, 56px);
+  flex-wrap: wrap;
+}
+.bdHead small {
+  display: block;
+  color: var(--vap-dim);
+}
+.bdHead strong {
+  display: block;
+  font: 600 30px/1.25 var(--vap-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.8px;
+}
+.bdGroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+.bdGroups > div {
+  padding-left: 10px;
+  border-left: 3px solid var(--color);
+}
+.bdGroups b {
+  font: 600 16px/1.4 var(--vap-sans);
+  font-variant-numeric: tabular-nums;
+}
+.bdBar {
+  display: flex;
+  gap: 1px;
+  height: 36px;
+  margin: 18px 0 12px;
+  padding: 2px;
+  border: 1px solid var(--vap-border);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--vap-well);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.bdBar button {
+  flex: 1 1 0;
+  min-width: 3px;
+  min-height: 0;
+  padding: 0 3px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--c) 92%, #ffffff),
+    color-mix(in srgb, var(--c) 82%, #07101d)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  color: #061120;
+  font: 650 11.5px var(--vap-mono);
+  letter-spacing: -0.02em;
+  transition: opacity 0.18s ease, filter 0.15s ease;
+}
+.bdBar button:first-child {
+  border-radius: 6px 2px 2px 6px;
+}
+.bdBar button:last-child {
+  border-radius: 2px 6px 6px 2px;
+}
+.bdBar button:only-child {
+  border-radius: 6px;
+}
+.bdBar button:hover {
+  filter: brightness(1.1);
+}
+.bdFiltered .bdBar button:not([aria-pressed="true"]) {
+  opacity: 0.32;
+}
+.bdLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.bdLegend button {
+  min-height: 30px;
+  padding: 3px 9px;
+  gap: 7px;
+  background: none;
+  border-color: transparent;
+  color: #bfcce2;
+}
+.bdLegend button:hover {
+  background: #1a2a3f;
+}
+.bdLegend button[aria-pressed="true"] {
+  background: #17363f;
+  border-color: #35666e;
+  color: #d8ffff;
+}
+.bdLegend i,
+.bdTable small i,
+.tl .legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--color);
+}
+.bdLegend b {
+  font: 500 12px var(--vap-mono);
+}
+.bdBody {
+  flex: 1 0 260px;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bdTitle {
+  flex-wrap: wrap;
+  min-height: 34px;
+}
+.bdTitle [hidden] {
+  display: none;
+}
+#bdSearch {
+  width: 190px;
+  background: var(--vap-field);
+}
+#bdList {
+  flex: 1;
+}
+.bdNote {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bdTable {
+  table-layout: fixed;
+}
+.bdTable th:first-child {
+  width: 44%;
+}
+.bdTable.gaps th:first-child {
+  width: 34%;
+}
+.bdTable th {
+  background: #132033;
+  font-family: var(--vap-sans);
+}
+.bdTable td {
+  padding: 7px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.bdTable td b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 12px var(--vap-mono);
+}
+.bdTable td small {
+  margin-top: 2px;
+  font-family: var(--vap-sans);
+}
+.bdLayers {
+  display: flex;
+  gap: 2px;
+  height: clamp(170px, 30vh, 300px);
+}
+.bdLayers button {
+  flex: 1 1 0;
+  min-width: 4px;
+  height: 100%;
+  padding: 4px 1px 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+.bdLayers button:is(:hover, .picked) {
+  background: #1d3850;
+}
+.bdLayers span {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column-reverse;
+}
+.bdLayers span i {
+  display: block;
+  flex: none;
+}
+.bdLayers small {
+  flex: none;
+  height: 16px;
+  overflow: visible;
+  text-align: left;
+  font: 10px var(--vap-mono);
+}
+.tl {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tlHead {
+  flex-wrap: wrap;
+}
+.tl .legend {
+  margin: 0;
+  gap: 6px 14px;
+}
+.tl canvas {
+  display: block;
+  width: 100%;
+  flex: none;
+}
+#tlOverview {
+  cursor: crosshair;
+  touch-action: none;
+}
+.tlScroll {
+  flex: none;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--vap-border);
+  border-radius: 7px;
+  background: #0a1320;
+}
+#tlLanes {
+  cursor: grab;
+  touch-action: none;
+}
+#tlLanes:active {
+  cursor: grabbing;
+}
+#tlLanes:focus-visible {
+  outline: 2px solid var(--vap-focus);
+  outline-offset: -2px;
+}
+#tlTable {
+  flex: none;
+  overflow: visible;
+  transition: opacity 0.16s;
+}
+#tlTable.stale {
+  opacity: 0.45;
+}
+/* Source events sit beside the timeline; views that need several ranks follow. */
+#result.oneRun #tabs button:nth-child(3),
+#result.oneRun #tabs button:nth-child(6),
+#result.oneRun #tabs button:nth-child(8),
+#result.oneRun #tabs button:nth-child(9) {
+  order: 1;
+}
+#result.oneRun #tabs button:nth-child(3)::before {
+  content: "多卡";
+  margin-right: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--vap-border);
+  border-radius: 4px;
+  color: var(--vap-dim);
+  font-size: 11px;
+  font-weight: 450;
+}
+@media (max-width: 700px) {
+  .bdHead strong {
+    font-size: 24px;
+  }
+  .bdTitle .ml {
+    margin-left: 0;
+    width: 100%;
+  }
+  #bdSearch {
+    flex: 1;
+    width: auto;
+  }
+  .bdTable th:nth-child(3),
+  .bdTable td:nth-child(3) {
+    display: none;
+  }
+  .bdTable.gaps :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bdBar button,
+  #tlTable {
+    transition: none;
+  }
+}
+
+/* Choosing runs. The old fields stay as the form's data. */
+#selectRuns :is(#runMode, #baseField, #swap, #analyze, label:has(> #target)),
+#selectRuns:not(.opened) {
+  display: none;
+}
+#nowRun {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#nowRun[hidden],
+#runBoard[hidden],
+#runPair[hidden] {
+  display: none;
+}
+#nowRun .runChip {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 13px;
+  border: 1px solid #2f4a66;
+  border-radius: 9px;
+  background: linear-gradient(130deg, #15263b, #0f1b2c);
+  white-space: nowrap;
+}
+#nowRun .runChip b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+#nowRun .runChip small {
+  color: #9db2cd;
+  font-size: 12px;
+}
+#nowRun .runChip u {
+  flex: none;
+  width: 19px;
+  border-radius: 5px;
+  background: #24625f;
+  color: #c9fff3;
+  text-align: center;
+  text-decoration: none;
+  font: 600 11px/19px var(--vap-mono);
+}
+#nowRun :is(button, a),
+.runHead button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid var(--vap-edge);
+  border-radius: 8px;
+  background: var(--vap-control);
+  color: #cfe0f5;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#nowRun :is(button, a):hover,
+.runHead button:hover {
+  border-color: #5a75a6;
+  background: #2a3955;
+}
+#runBoard {
+  grid-row: 3;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+.runHead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.runHead h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.runHead > span {
+  color: var(--vap-dim);
+  font-size: 12px;
+}
+.runHead input {
+  width: 260px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+}
+.runHead #runPair {
+  background: var(--vap-accent);
+  border-color: #81efd7;
+  color: #062c2a;
+  font-weight: 650;
+}
+.runFrame {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--vap-border);
+  border-radius: 10px;
+  background: #0c1726;
+  scrollbar-width: thin;
+}
+.runFrame table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+}
+.runFrame :is(th, td) {
+  height: 43px;
+  padding: 0 14px;
+  border-bottom: 1px solid #1d2f45;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.runFrame :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(4)) {
+  text-align: left;
+}
+.runFrame :is(th, td):first-child {
+  width: 52px;
+  text-align: center;
+}
+.runFrame th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 36px;
+  background: #14233a;
+  color: #b3c6df;
+  font-weight: 500;
+}
+.runFrame tbody tr[data-run] {
+  cursor: pointer;
+}
+.runFrame tbody tr:last-child td {
+  border-bottom: 0;
+}
+.runFrame tbody tr:hover td {
+  background: #15283f;
+}
+.runFrame tr.ticked td {
+  background: #14323a;
+}
+.runFrame td button {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #eaf3ff;
+  font: 600 13px var(--vap-sans);
+  cursor: pointer;
+}
+.runFrame tr:hover td button {
+  color: var(--vap-accent);
+}
+.runFrame td:nth-child(3),
+.runFrame td:last-child {
+  color: #9db2cd;
+}
+.runFrame em {
+  padding: 2px 9px;
+  border: 1px solid #35666e;
+  border-radius: 6px;
+  background: #17363f;
+  color: #b5fff2;
+  font: 500 12px var(--vap-mono);
+}
+.runFrame .bar {
+  position: relative;
+  min-width: 130px;
+}
+.runFrame .bar i {
+  position: absolute;
+  left: 8px;
+  bottom: 7px;
+  max-width: calc(100% - 22px);
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #2b7f77, #6be1c8);
+}
+.runFrame .bar b {
+  font: 600 13px var(--vap-mono);
+}
+.runFrame input[type="checkbox"] {
+  appearance: none;
+  display: block;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid #4a6585;
+  border-radius: 5px;
+  background: #0b1421;
+  cursor: pointer;
+}
+.runFrame input[type="checkbox"]:checked {
+  border-color: #6be1c8;
+  background: #1f6f66
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='9' fill='none' stroke='%23eafffa' stroke-width='2'%3E%3Cpath d='m1 4.500 3 3 6-6.500'/%3E%3C/svg%3E")
+    no-repeat center;
+}
+@media (max-width: 1080px) {
+  .runHead {
+    flex-wrap: wrap;
+  }
+  .runFrame :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
+#runBoard:not([hidden]) {
+  margin-bottom: 14px;
+}
+#nowRun a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+#importer {
+  width: min(520px, 92vw);
+  padding: 22px 24px;
+  border: 1px solid var(--vap-edge);
+  border-radius: 13px;
+  background: #101b2b;
+  color: var(--vap-text);
+}
+#importer h2 {
+  margin: 0;
+  font-size: 17px;
+}
+#importer :is(p, small) {
+  margin: 9px 0 14px;
+  color: #a9bdd6;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+#importer label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#importer label input {
+  width: 130px;
+  min-height: 34px;
+}
+#importer #importSay {
+  min-height: 21px;
+  margin: 8px 0;
+  color: #f0c48a;
+}
+#importer > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+#importer button {
+  min-height: 34px;
+  padding: 0 16px;
+}
+#importPick:not(:disabled) {
+  background: var(--vap-accent);
+  color: #062c2a;
+  font-weight: 650;
+}
+@media (min-width: 851px) {
+  #result .workspace {
+    grid-template-columns: clamp(262px, 22vw, 340px) minmax(0, 1fr);
+  }
+}
+@media (max-width: 850px) {
+  #result .workspace > aside {
+    order: 1;
+  }
+}
+
+html[lang="en"] #result.oneRun #tabs button:nth-child(3)::before {
+  content: "Multi-GPU";
+}

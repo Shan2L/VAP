@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 from vap.agent.runtime import AGENT_BASE_URL, AGENT_MODEL, AGENT_TIMEOUT_SEC
+
+# What the endpoint turned out to require for this model when tools are offered.
+_WITH_TOOLS: dict[str, Any] = {}
 
 
 def user_header() -> str:
@@ -49,7 +53,20 @@ def chat_completion(
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
-        return client.chat.completions.create(**kwargs)
+            kwargs |= _WITH_TOOLS
+        try:
+            return client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            refused = getattr(exc, "status_code", None) == 400
+            if (
+                not (tools and refused and "reasoning_effort" in str(exc))
+                or _WITH_TOOLS
+            ):
+                raise
+        # Some models only accept tools here without reasoning.
+        reply = client.chat.completions.create(**kwargs, reasoning_effort="none")
+        _WITH_TOOLS["reasoning_effort"] = "none"
+        return reply
     except Exception as exc:
         if "timed out" in str(exc).lower():
             raise TimeoutError(

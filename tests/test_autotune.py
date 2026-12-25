@@ -132,7 +132,12 @@ class TuningTests(unittest.TestCase):
         dest = self.root / "outside"
         path1, _ = self.worker(1, 2048)
         path1.rename(dest)
-        path1.symlink_to(dest)
+        try:
+            path1.symlink_to(dest)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows symlink privilege unavailable")
+            raise
         rows = at.inventory(self.build)
         self.assertFalse(sentinel.exists())
         self.assertEqual(rows, [dict(dp=0, rank=0, kernels={})])
@@ -152,9 +157,13 @@ class TuningTests(unittest.TestCase):
         snap = self.root / evidence.FILE
         other = self.root / "linktarget"
         snap.rename(other)
-        snap.symlink_to(other)
-        self.assertFalse(evidence.read(self.root, sig))
-        snap.unlink()
+        try:
+            snap.symlink_to(other)
+            self.assertFalse(evidence.read(self.root, sig))
+            snap.unlink()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
         snap.write_text("{")
         self.assertFalse(evidence.read(self.root, sig))
 

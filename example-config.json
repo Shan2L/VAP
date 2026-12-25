@@ -5,10 +5,10 @@
     },
     "run_name": "{model}_{parallel}",
     "distributed_cfg": {
-        "enable": true,
+        "enable": false,
         "ray_port": 6379,
-        "worker_nodes": ["cse-ai-10.amd.com", "cse-ai-11.amd.com"],
-        "sshkey_path": "/home/DomainUsers/syliu/.ssh/id_ed25519"
+        "worker_nodes": [],
+        "sshkey_path": null
     },
     "clock_probe_cfg": {
         "enabled": false,

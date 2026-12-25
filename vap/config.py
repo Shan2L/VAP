@@ -1,4 +1,4 @@
-import os
+import posixpath
 import re
 from typing import Any, Dict, List, Literal, Optional
 
@@ -125,13 +125,26 @@ class ProfilerConfig(StrictBaseModel):
     torch_profiler_with_memory: bool
     torch_profiler_with_flops: bool
     torch_profiler_use_gzip: bool
-    delay_iterations: int = 0
-    max_iterations: int = 0
+    delay_iterations: int = Field(default=0, ge=0)
+    max_iterations: int = Field(default=0, ge=0)
+    capture_mode: Literal["manual", "prefill", "decode", "mixed", "full"] = "manual"
+    mixed_request_rate: float = Field(default=50, gt=0, allow_inf_nan=False)
+
     tensorboard_port: int = 6006
     # Require profiling to be enabled. Enabled runs already use two passes.
     two_pass: bool = False
     # Overrides --num-prompts of the profiled pass only.
     profile_num_prompts: Optional[int] = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def check_capture_window(self):
+        if self.capture_mode in ("prefill", "mixed", "full") and self.delay_iterations:
+            raise ValueError("Prefill, Mixed and Full require delay_iterations=0")
+        if self.capture_mode == "full" and self.max_iterations:
+            raise ValueError("Full requires max_iterations=0")
+        if self.capture_mode == "decode" and not self.delay_iterations:
+            raise ValueError("Decode requires a positive delay_iterations")
+        return self
 
 
 class MountConfig(StrictBaseModel):
@@ -152,6 +165,8 @@ class VAPConfig(StrictBaseModel):
     model_cfg: ModelConfig
     # Log directory suffix: <start time>_<run_name>; empty keeps the start time.
     run_name: str = RUN_NAME_DEFAULT
+    # Machine that runs the containers, reached over SSH; unset runs them here.
+    host: Optional[str] = None
     distributed_cfg: Optional[DistributedConfig] = None
     clock_probe_cfg: ClockProbeConfig = Field(default_factory=ClockProbeConfig)
     vllm_deploy_cfg: Dict[str, Any]
@@ -180,7 +195,7 @@ class VAPConfig(StrictBaseModel):
 
     @property
     def model_path(self) -> str:
-        return os.path.join(self.model_cfg.model_path, self.model_cfg.model_name)
+        return posixpath.join(self.model_cfg.model_path, self.model_cfg.model_name)
 
     @property
     def vllm_host(self) -> str:
@@ -207,7 +222,14 @@ class VAPConfig(StrictBaseModel):
         if not self.profiler_cfg.enable:
             return args
         for k, v in self.profiler_cfg.model_dump(
-            exclude={"enable", "tensorboard_port", "two_pass", "profile_num_prompts"}
+            exclude={
+                "enable",
+                "tensorboard_port",
+                "two_pass",
+                "profile_num_prompts",
+                "capture_mode",
+                "mixed_request_rate",
+            }
         ).items():
             if isinstance(v, bool):
                 v = str(v).lower()

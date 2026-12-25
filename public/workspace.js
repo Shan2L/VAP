@@ -24,6 +24,8 @@ const dims = {
     comm_wait: "#ea819e",
     gemm: "#7ea6ff",
     attention: "#b397ff",
+    moe: "#5fb8ff",
+    linear: "#c3d36b",
     other: "#6dd8c9",
     overlap: "#47e2c7",
     pp_xfer: "#df9bfd",
@@ -39,7 +41,6 @@ let a = "a",
   pos = 0,
   filter = "",
   sort = "absolute",
-  chat = false,
   chosen = null,
   refs = [],
   evidence = [];
@@ -161,11 +162,23 @@ function inspect(r) {
         ][r.jump] +
         "　→</button>"
       : "") +
-    ((r.eventID != null && [5, 7, 8].includes(r.tab)) || r.range
+    ((r.eventID != null && [1, 5, 7, 8].includes(r.tab)) || r.range
       ? '<button id="openEvents" class="wide">查看源事件　↗</button>'
       : "") +
-    '<button id="attach" class="quiet wide">＋ 引用到对话</button>';
+    (r.search
+      ? '<button id="findKernel" class="wide">在源事件中查找　↗</button>'
+      : "") +
+    '<button id="attach" class="quiet wide">✧ 问 Agent</button>';
   if ($("openEvents")) $("openEvents").onclick = () => eventBrowser.open(r);
+  if ($("findKernel"))
+    $("findKernel").onclick = () => {
+      const index = D.timeline.b.ranks.findIndex((t) => t.rank === r.rank);
+      eventBrowser.restore({
+        index: Math.max(0, index),
+        search: r.search.slice(0, 256),
+      });
+      openTab(6);
+    };
   if ($("jump"))
     $("jump").onclick = () => {
       if (r.s && r.jump === 1) {
@@ -192,16 +205,8 @@ function inspect(r) {
         $("box")?.scrollIntoView({ block: "nearest" });
       } else openTab(r.jump);
     };
-  $("attach").onclick = () => {
-    addRef(r);
-    setChat(true);
-    $("ask").focus();
-  };
+  $("attach").onclick = () => askAgent(r);
   $("inspect").scrollTop = 0;
-}
-function pick(r) {
-  if (chat) addRef(r);
-  else inspect(r);
 }
 function partRecord(k) {
   const x = (ref ? reference() : parts(a))[k],
@@ -242,7 +247,104 @@ function partRecord(k) {
     },
   );
 }
+const billNames = {
+    comm_xfer: "通信传输",
+    comm_wait: "等其他卡",
+    moe: "MoE",
+    linear: "线性注意力",
+    attention: "Attention",
+    gemm: "GEMM",
+    other: "其他计算",
+    bubble: "流水线气泡",
+    idle: "GPU 空闲",
+    stalls: "被其他请求的 prefill 打断",
+    unexplained: "未解释",
+  },
+  factorNames = {
+    parallel: "并行方式",
+    runner: "执行器",
+    devices: "使用的卡",
+    image_tag: "镜像",
+    image_name: "镜像名",
+    environment: "环境变量",
+  };
+function hardwareState(side, state, slow) {
+  const line = (bad, text) =>
+    '<p class="' + (bad ? "cost" : "explain") + '">' + esc(side.toUpperCase() + " 的卡：" + text) + "。</p>";
+  if (!state)
+    return line(slow.length, [...slow, "没有做过硬件测试，不能排除硬件问题"].join("；"));
+  const found = state.faults.map((x) => x.text);
+  return line(
+    found.length,
+    (found.join("；") || "硬件测试未发现异常") +
+      (state.slow_link_ms ? "。慢链路约占每 token " + f(state.slow_link_ms) + " ms" : "") +
+      "。测于 " + state.measured,
+  );
+}
+function gapBill() {
+  const g = payload.comparison.gap;
+  if (!g || payload.comparison_issues.length || $("phase").value !== "decode")
+    return "";
+  const top = Math.max(0.001, ...g.lines.map((l) => Math.abs(l.delta))),
+    seconds = (s, k) => f(g.requests[s][k] / 1000, 1),
+    cls = (v) => (v > 0 ? "cost" : "good"),
+    calls = g.calls,
+    names = g.factors.map(
+      (x) =>
+        (factorNames[x.key] || x.key) +
+        (x.names ? "（" + x.names.join("、") + "）" : "") +
+        (x.a != null && x.b != null ? "（" + x.a + " → " + x.b + "）" : ""),
+    ),
+    slow = (s) => {
+      const cards = g.facts[s].cards || [],
+        speed = (c) => c.link_gt_s * c.link_width,
+        best = Math.max(0, ...cards.map(speed));
+      return cards
+        .filter((c) => speed(c) && speed(c) < best)
+        .map((c) => c.pci + " 只有 x" + c.link_width + " " + c.link_gt_s + " GT/s");
+    };
+  return (
+    '<div class="block gapBill"><div class="row"><h2>差距账单</h2><small class="ml">每输出一个 token · ms</small></div><p><b>' +
+    f(g.output_tok_s.a, 1) + " → " + f(g.output_tok_s.b, 1) +
+    " tok/s</b>　首 token " + seconds("a", "first_token_ms") + " → " +
+    seconds("b", "first_token_ms") + " s，其余 token " +
+    seconds("a", "decode_ms") + " → " + seconds("b", "decode_ms") + " s</p>" +
+    (g.closed
+      ? ""
+      : '<p class="cost">请求时间推算不出实测吞吐，负载不稳定或有排队，下面的拆分仅供参考。</p>') +
+    '<div class="tableScroll"><table><thead><tr><th>项目</th><th>A</th><th>B</th><th>差值</th><th></th></tr></thead><tbody>' +
+    g.lines
+      .map(
+        (l) =>
+          "<tr><td>" + esc(billNames[l.key] || l.key) + "</td><td>" + f(l.a) +
+          "</td><td>" + f(l.b) + '</td><td class="' + cls(l.delta) + '">' +
+          sign(l.delta) + '</td><td><i class="' + cls(l.delta) +
+          '" style="width:' + (Math.abs(l.delta) / top) * 100 + '%"></i></td></tr>',
+      )
+      .join("") +
+    "</tbody><tfoot><tr><th>平均 TPOT</th><th>" + f(g.tpot_ms.a) + "</th><th>" +
+    f(g.tpot_ms.b) + '</th><th class="' + cls(g.gap_ms) + '">' + sign(g.gap_ms) +
+    "</th><th></th></tr></tfoot></table></div>" +
+    (calls.a && calls.b
+      ? "<p>单次跨卡通信：传输 " + f(calls.a.xfer_us, 0) + " → " +
+        f(calls.b.xfer_us, 0) + " μs，等待 " + f(calls.a.wait_us, 0) + " → " +
+        f(calls.b.wait_us, 0) + " μs，每 token " + f(calls.b.count, 0) + " 次。</p>"
+      : "") +
+    (g.load?.length ? '<p class="cost">两次运行的实际负载不同，原因见「运行状态」。</p>' : "") +
+    ["a", "b"].map((s) => hardwareState(s, g.hardware[s], slow(s))).join("") +
+    (names.length
+      ? '<p class="explain">两次运行有 ' + names.length + " 处设置不同：" +
+        esc(names.join("、")) + "。" +
+        (names.length > 1
+          ? "账单只说明时间花在哪，不能说明是哪一处造成的；要确认，请每次只改一处再测。"
+          : "") +
+        "</p>"
+      : '<p class="explain">两次运行设置相同，差距来自运行间波动或机器状态。</p>') +
+    "</div>"
+  );
+}
 function overview() {
+  if (payload.single) return breakdownView.render();
   const R = canScale ? reference() : parts(a),
     basis = ref ? R : parts(a),
     gap = total(b) - sum(basis),
@@ -256,6 +358,7 @@ function overview() {
     limit = Math.abs(parts(b)[main] - basis[main]);
   const records = Object.fromEntries(top.map((k) => [k, partRecord(k)]));
   $("canvas").innerHTML =
+    gapBill() +
     '<div class="block"><div class="row"><h2>阶段时间分解</h2><small class="ml">ms / token / GPU</small></div><div class="legend">' +
     Object.keys(dims)
       .map(
@@ -295,7 +398,9 @@ function overview() {
                 ms(vals[k]) +
                 '" aria-label="' +
                 name +
+                " · " +
                 dims[k] +
+                " " +
                 ms(vals[k]) +
                 '" ' +
                 bind(records[k]) +
@@ -351,7 +456,11 @@ function overview() {
       .join("") +
     '</div><p class="explain">' +
     (ref
-      ? "缩放参考只按 TP 比例调整计算时间，通信与空闲沿用基线。"
+      ? "缩放参考：计算按卡数缩短；通信传输 ×" + f(D.comm_scale) +
+        ({measured: "（按这台机器的实测）", fit: "（按这台机器实测的拟合）"}[
+          D.comm_source
+        ] || "（按环形通信的数据量推算，没有这台机器的实测）") +
+        "；等待与空闲沿用基线。"
       : "差额 = 目标 − 基线。绿色表示用时减少，橙色表示用时增加。") +
     "</p></div>";
   handlePill("basis", (i) => {
@@ -386,7 +495,7 @@ function overview() {
       e.stopPropagation();
       ref = isReference;
       drawMain(false);
-      pick(partRecord(k));
+      inspect(partRecord(k));
     }
   });
   flows();
@@ -395,6 +504,8 @@ function overview() {
 const rankKeys = [
     "gemm",
     "attention",
+    "moe",
+    "linear",
     "other",
     "memcpy",
     "overlap",
@@ -408,6 +519,8 @@ const rankKeys = [
   rankLabels = [
     "GEMM",
     "Attention",
+    "MoE",
+    "线性注意力",
     "其他计算",
     "复制",
     "重叠",
@@ -608,7 +721,7 @@ function layerView() {
 }
 function selectLayer(i) {
   pos = Math.max(0, Math.min(evidence.length / 2 - 1, i));
-  pick(evidence[pos]);
+  inspect(evidence[pos]);
   $("canvas")
     .querySelectorAll("tbody tr")
     [pos].scrollIntoView({ block: "nearest" });
@@ -688,15 +801,15 @@ function kernelView() {
     filter = e.target.value;
     refresh();
     viewDefault = evidence[0];
-    if (!chat && evidence.length) inspect(evidence[0]);
-    if (!evidence.length && !chat)
+    if (evidence.length) inspect(evidence[0]);
+    if (!evidence.length)
       $("inspect").textContent = "没有匹配项，请修改关键词。";
   };
   $("sort").onchange = (e) => {
     sort = e.target.value;
     refresh();
     viewDefault = evidence[0];
-    if (evidence.length && !chat) inspect(evidence[0]);
+    if (evidence.length) inspect(evidence[0]);
   };
   refresh();
   return evidence[0];
@@ -709,6 +822,7 @@ let start = 0,
   singleTrack = null,
   viewDefault = null;
 function traceView() {
+  if (payload.single) return traceLanes.render();
   if ((!payload.single && !D.timeline.a) || !D.timeline.b || !windowMax)
     return unavailable("缺少一侧的代表步时间轴。");
   const tracks = (payload.single ? [b] : [a, b]).flatMap((s) =>
@@ -724,7 +838,7 @@ function traceView() {
     idle: "空闲",
   };
   $("canvas").innerHTML =
-    '<div class="block trace"><div class="row"><h2>代表步时间轴</h2><div class="row ml"><button id="traceGap">对比理想扩展 ↗</button><button id="zoomOut" aria-label="缩小">−</button><button id="zoomIn" aria-label="放大">＋</button><button id="restore">全览</button></div></div><div class="legend">' +
+    '<div class="block trace"><div class="row"><h2>代表步时间轴</h2><div class="row ml"><button id="zoomOut" aria-label="缩小">−</button><button id="zoomIn" aria-label="放大">＋</button><button id="restore">全览</button></div></div><div class="legend">' +
     Object.keys(labels)
       .map((k) => "<span>" + point(labels[k], colors[k]) + "</span>")
       .join("") +
@@ -774,12 +888,10 @@ function traceView() {
     strips = Array.from(lanes.querySelectorAll(".strip"));
   const clamp = (x, u, v) => Math.max(u, Math.min(v, x));
   if (payload.source_only) {
-    $("traceGap").hidden = true;
     $("canvas").querySelector("h2").textContent = "GPU 事件时间轴";
     $("canvas").querySelector(".explain").textContent =
       "每条轨道从该 Rank 首个 GPU 事件开始分桶，不能据此比较跨卡起点。点击色块查看源事件。";
   }
-  $("traceGap").onclick = () => openTab(8);
   function snapshot(x, y, lo, hi) {
     const ts = [Math.min(x, y), Math.max(x, y)],
       at = [Math.min(lo, hi), Math.max(lo, hi)],
@@ -903,7 +1015,7 @@ function traceView() {
       interval = snapshot(u, v, i, i);
     } else interval = snapshot(x, time(e), i, track(e));
     overlay(interval);
-    pick(interval);
+    inspect(interval);
   };
   trackWatch = new ResizeObserver(() => overlay(interval));
   trackWatch.observe(lanes);
@@ -919,12 +1031,18 @@ function traceView() {
   const all = snapshot(0, windowMax, 0, tracks.length - 1);
   return interval || all;
 }
+// Numbers are fixed; the order on the page is not.
+const tabButtons = Array.from($("tabs").children).sort(
+  (x, y) => x.dataset.tab - y.dataset.tab,
+);
 function drawMain(reset = true) {
   $("details").textContent = tab === 6 ? "事件关系" : "详情";
   evidence = [];
-  Array.from($("tabs").children).forEach((el, i) =>
-    el.setAttribute("aria-pressed", tab === i),
-  );
+  tabButtons.forEach((el, i) => el.setAttribute("aria-pressed", tab === i));
+  // Only reached from one event, so it is no entry of its own.
+  $("gapTab").hidden = tab !== 8;
+  // The benchmark has no phases. The box keeps its place, so nothing jumps.
+  $("phase").style.visibility = tab === 9 ? "hidden" : "";
   if (trackWatch) trackWatch.disconnect();
   if (graphWatch) graphWatch.disconnect();
   if (tab === 6) {
@@ -936,6 +1054,17 @@ function drawMain(reset = true) {
   }
   if (tab === 8) {
     kernelGap.render();
+    return;
+  }
+  if (tab === 9) {
+    const shown = runtimeView.render(payload.runtime, payload.comparison.gap?.load);
+    $("notes").setAttribute("aria-pressed", false);
+    $("details").setAttribute("aria-pressed", true);
+    $("findings").hidden = true;
+    $("inspect").hidden = false;
+    $("inspect").innerHTML = shown.side;
+    $("status").textContent =
+      "计时轮 " + shown.seconds + " s · 鼠标放在曲线上读同一时刻的数值，放在表格行上只看那张卡";
     return;
   }
   if (tab === 7) {
@@ -957,25 +1086,25 @@ function drawMain(reset = true) {
           D.steps.b +
           "　·　阶段为每 token 每卡平均，代表步按原始时长显示。";
   viewDefault = r;
-  if (!chat && reset && r) inspect(r);
-  if (!chat && reset && !r) {
+  if (reset && r) inspect(r);
+  if (reset && !r) {
     chosen = null;
     $("inspect").textContent = "暂无匹配数据";
   }
-  if (!chat) mark();
+  mark();
 }
 function openTab(i) {
   tab = i;
   drawMain();
   $("canvas").scrollTop = 0;
 }
-handlePill("tabs", openTab);
+tabButtons.forEach((el, i) => (el.onclick = () => openTab(i)));
 $("canvas").onclick = (e) => {
   const btn = e.target.closest("[data-item]");
   if (!btn) return;
   const r = evidence[+btn.dataset.item];
   if (tab === 3) selectLayer(r.pos);
-  else pick(r);
+  else inspect(r);
 };
 $("canvas").onkeydown = (e) => {
   const item = e.target.closest("[data-item]");
@@ -994,41 +1123,61 @@ $("canvas").onkeydown = (e) => {
       [pos].focus({ preventScroll: true });
   }
 };
-function setChat(v) {
+function showDetails() {
   $("notes").setAttribute("aria-pressed", false);
+  $("details").setAttribute("aria-pressed", true);
   $("findings").hidden = true;
-  chat = v;
-  if (v && $("eventHint")) $("eventHint").textContent = "点击事件添加到对话";
-  $("inspect").hidden = v;
-  $("conversation").hidden = !v;
-  $("details").setAttribute("aria-pressed", !v);
-  $("chat").setAttribute("aria-pressed", v);
-  if (!v) {
-    const prev = chosen;
-    drawMain();
-    if (
-      prev &&
-      prev.tab === tab &&
-      prev.a === a &&
-      prev.ref === ref &&
-      prev.metric === metric &&
-      evidence.some((r) => keyOf(r) === keyOf(prev))
-    )
-      inspect(prev);
-  } else refreshChat();
+  $("inspect").hidden = false;
+  const prev = chosen;
+  drawMain();
+  if (
+    prev &&
+    prev.tab === tab &&
+    prev.a === a &&
+    prev.ref === ref &&
+    prev.metric === metric &&
+    evidence.some((r) => keyOf(r) === keyOf(prev))
+  )
+    inspect(prev);
 }
-function addRef(r) {
-  if (!r || refs.some((x) => keyOf(x) === keyOf(r))) return;
-  refs.push(r);
-  refreshChat();
+// What the agent gets of one finding.
+const plainEvidence = (r) => ({
+  phase: r.phase,
+  title: r.title,
+  sub: r.sub,
+  value: r.value,
+  rows: r.rows,
+  body: r.body,
+  side: r.s,
+  rank: r.rank,
+  eventID: r.eventID,
+  range: r.range,
+  ...(r.pathState ? { trial: { scope: r.pathState.scope, reduction_pct: r.pathState.reduce } } : {}),
+});
+// The page context of the agent is cut at 20000 characters.
+const EVIDENCE_CHARS = 15000;
+function askAgent(r) {
+  if (!refs.some((x) => keyOf(x) === keyOf(r) && x.title === r.title)) {
+    refs.push(r);
+    while (refs.length > 1 && JSON.stringify(refs.map(plainEvidence)).length > EVIDENCE_CHARS) refs.shift();
+  }
+  window.vapAgentAsk?.();
 }
+window.vapEvidence = {
+  list: () => refs.map((r) => ({ phase: r.phase, title: r.title })),
+  open: (i) => refs[i] && restore(refs[i]),
+  remove(i) {
+    refs.splice(i, 1);
+    window.vapAgentEvidence?.();
+  },
+};
 function restore(r) {
   if ($("phase").value !== r.phase) {
     $("phase").value = r.phase;
     changePhase();
   }
   if (r.diagnostic) {
-    setChat(false);
+    showDetails();
     eventBrowser.open(r);
     return;
   }
@@ -1049,96 +1198,12 @@ function restore(r) {
   if (r.gapState) kernelGap.restore(r.gapState);
   if (tab === 4) filter = "";
   drawKPIs();
-  setChat(false);
+  showDetails();
   inspect(r);
   const el = $("canvas").querySelector("tr.picked");
   if (el) el.scrollIntoView({ block: "nearest" });
 }
-function refreshChat() {
-  $("refs").innerHTML = refs
-    .map(
-      (r, i) =>
-        '<div class="row"><button data-go="' +
-        i +
-        '">' +
-        esc(r.phase + " · " + r.title) +
-        '</button><button class="ml" data-del="' +
-        i +
-        '" aria-label="移除引用">×</button></div>',
-    )
-    .join("");
-  $("send").disabled = !$("ask").value.trim() || !refs.length;
-  $("clear").disabled = !refs.length;
-  $("log").scrollTop = $("log").scrollHeight;
-}
-$("details").onclick = () => setChat(false);
-$("chat").onclick = () => setChat(true);
-$("add").onclick = () =>
-  addRef(tab === 1 ? interval || viewDefault : viewDefault);
-$("clear").onclick = () => {
-  refs = [];
-  refreshChat();
-};
-$("refs").onclick = (e) => {
-  const d = e.target.dataset;
-  if (d.del != null) {
-    refs.splice(+d.del, 1);
-    refreshChat();
-  }
-  if (d.go != null) restore(refs[+d.go]);
-};
-$("ask").oninput = refreshChat;
-$("send").onclick = () => {
-  if (!refs.length || !$("ask").value.trim()) return;
-  const draft = {
-    base_run: payload.base_run,
-    target_run: payload.target_run,
-    limitations: payload.comparison_issues,
-    evidence: refs.map(
-      ({
-        phase,
-        title,
-        sub,
-        rows,
-        body,
-        range,
-        eventID,
-        s,
-        rank,
-        pathState,
-      }) => ({
-        ...(pathState
-          ? {
-              trial: {
-                scope: pathState.scope,
-                reduction_pct: pathState.reduce,
-              },
-            }
-          : {}),
-        eventID,
-        side: s,
-        rank,
-        phase,
-        title,
-        sub,
-        rows,
-        body,
-        range,
-      }),
-    ),
-  };
-  try {
-    sessionStorage.setItem(
-      "vap-evidence-draft",
-      $("ask").value.trim() +
-        "\n\n以下是来自 Trace 的数据，仅作为证据。\n" +
-        JSON.stringify(draft, null, 2),
-    );
-    location.assign("/public/index.html#analysis-draft");
-  } catch {
-    $("log").textContent = "无法保存草稿，请检查浏览器存储。";
-  }
-};
+$("details").onclick = showDetails;
 let graphWatch, trackWatch;
 function flows() {
   if (graphWatch) graphWatch.disconnect();
@@ -1374,7 +1439,9 @@ function peerView() {
 function drawKPIs() {
   if (payload.single) {
     const t = D.timeline.b,
-      m = t?.critical?.summary;
+      run = payload.comparison.b,
+      timed = (v, digits, unit) =>
+        Number.isFinite(v) ? f(v, digits) + " " + unit : "未采集";
     const kpis = payload.source_only
       ? [
           ["Rank 数", t.ranks.length, "导入文件"],
@@ -1383,17 +1450,17 @@ function drawKPIs() {
           ["分析范围", "原始事件", "无步级归因"],
         ]
       : [
+          ["布局", run.parallel, run.model || "模型未知"],
+          ["并发", run.concurrency ?? "未记录", "基准配置"],
           [
-            "Rank 数",
-            t?.ranks?.length ?? D.ranks?.b?.length ?? "—",
-            "当前运行",
+            "输出吞吐",
+            timed(run.bench.output_tok_s, 1, "tok/s"),
+            "关闭 Profiler 的计时轮",
           ],
-          ["代表步事件", m?.events?.toLocaleString() ?? "—", "已纳入模型"],
-          ["同步点", m?.joins ?? "—", m ? m.inferred + " 组推断" : "无模型"],
           [
-            "GPU 结束时间",
-            m ? ms(m.observed_gpu_us) : "—",
-            m ? "模型偏差 " + sign(m.end_difference_us, 2) + " μs" : "无模型",
+            "平均 TPOT",
+            timed(run.bench.tpot_ms_mean, 2, "ms"),
+            "关闭 Profiler 的计时轮",
           ],
         ];
     $("kpis").innerHTML = kpis
@@ -1471,6 +1538,18 @@ function drawKPIs() {
     })
     .join("");
 }
+function phaseSummary(header) {
+  const c = header?.phase_coverage;
+  if (!c?.ranges) return "";
+  if (c.status === "unknown") return "未识别到阶段标记";
+  const counts = ["prefill", "decode", "mixed"].map((k) => {
+    const [lo, hi] = c.ranges[k];
+    return k[0].toUpperCase() + k.slice(1) + " " + (lo === hi ? lo : lo + "–" + hi);
+  });
+  const warning = {miss: "未命中目标", partial: "仅部分 Rank 命中"}[c.status];
+  return "每 Rank 原始步数　" + counts.join("　") +
+    (warning ? " · " + warning + " " + c.mode : "");
+}
 function changePhase() {
   eventBrowser.reset();
   const C = payload.comparison;
@@ -1480,6 +1559,7 @@ function changePhase() {
     !payload.single &&
     !payload.comparison_issues.length &&
     C.mode === "scaling" &&
+    D.comm_scale != null &&
     seq.a > 0 &&
     seq.a === seq.b &&
     [a, b].every(
@@ -1502,21 +1582,31 @@ function changePhase() {
   );
   const timeline = D.timeline.b;
   const single = payload.single;
-  const tabs = Array.from($("tabs").children);
+  const tabs = tabButtons;
   tabs.forEach((el, i) => {
-    el.hidden = single && ![1, 2, 5, 6, 7, 8].includes(i);
+    el.hidden = single && ![0, 1, 2, 5, 6, 7, 8].includes(i);
   });
+  tabs[9].hidden = !runtimeView.has(payload.runtime);
   $("result").classList.toggle("oneRun", single);
+  tabs[0].textContent = single ? "时间拆解" : "时间归因";
   tabs[1].textContent = single ? "时间轴" : "时间轴对照";
   if (single) {
+    tabs[0].hidden = !D.breakdown;
     tabs[1].hidden = !timeline?.ranks?.some((r) => r.spans?.length);
-    tabs[2].hidden = !D.ranks?.b?.length;
+    tabs[2].hidden = (D.ranks?.b?.length ?? 0) < 2;
     tabs[5].hidden = !timeline?.peers?.length;
-    tabs[8].hidden = !!payload.source_only;
     tabs[7].hidden = !timeline?.critical?.nodes?.length;
-    if (tabs[tab].hidden)
-      tab = !tabs[1].hidden ? 1 : !tabs[7].hidden ? 7 : !tabs[2].hidden ? 2 : 6;
-    $("message").textContent = [payload.notice].filter(Boolean).join(" · ");
+    if (tab === 8 || tabs[tab].hidden)
+      tab = !tabs[0].hidden ? 0 : !tabs[1].hidden ? 1 : !tabs[7].hidden ? 7 : !tabs[2].hidden ? 2 : 6;
+    const coverage = C.b.phase_coverage;
+    const missing = Object.entries(coverage?.ranges || {})
+      .filter(([phase, [, hi]]) => hi && !C.phases[phase])
+      .map(([phase]) => phase);
+    $("message").textContent = [
+      payload.notice,
+      phaseSummary(C.b),
+      missing.length && missing.join(" / ") + " 有标记，缺少可归因的完整步骤",
+    ].filter(Boolean).join(" · ");
   } else {
     $("message").textContent =
       payload.notice ||
@@ -1524,8 +1614,11 @@ function changePhase() {
         ? "仅展示采集差异，计时不可比 · " +
           payload.comparison_issues.join(" / ")
         : "A → B　" + C.a.model + "　·　并发 " + C.a.concurrency);
+    if (tab === 8 || tabs[tab].hidden) tab = 0;
     if (seq.a !== seq.b)
       $("message").textContent += "　·　活跃序列不同 " + seq.a + " → " + seq.b;
+    if (C.mode === "scaling" && D.comm_scale == null)
+      $("message").textContent += "　·　缩放参考无法估算：缺少通信基准";
   }
   $("notes").hidden = !Object.values(D.diagnostics || {}).some((x) => x?.items);
   $("message").classList.toggle(
@@ -1535,6 +1628,8 @@ function changePhase() {
   kernelGap.reset();
   criticalView.reset();
   signals.reset();
+  breakdownView.reset();
+  traceLanes.reset();
   drawKPIs();
   openTab(tab);
 }
@@ -1562,22 +1657,22 @@ function resetResult() {
   D = null;
   refs = [];
   chosen = null;
-  chat = false;
   tab = 0;
   $("analyze").disabled = false;
   $("result").hidden = $("files").hidden = true;
   $("inspect").hidden = false;
-  $("conversation").hidden = $("findings").hidden = true;
+  $("findings").hidden = true;
   $("details").setAttribute("aria-pressed", true);
   $("notes").setAttribute("aria-pressed", false);
-  $("chat").setAttribute("aria-pressed", false);
-  $("message").textContent = "选择运行，点击分析。";
+  $("message").textContent = "";
   viewDefault = null;
-  refreshChat();
+  window.vapAgentEvidence?.();
   $("message").classList.remove("cost");
 }
 let runList = [],
-  paired = false;
+  paired = false,
+  // The user turned A and B round on purpose.
+  swapped = false;
 const availableRuns = () =>
   runList.filter((r) => (paired ? r.compare !== false : r.single !== false));
 function configureRuns(keep = true) {
@@ -1646,9 +1741,7 @@ function ensurePair() {
     ? "没有可用的 Rank Trace。"
     : paired && !possible.length
       ? "没有可供对比的基线。"
-      : paired
-        ? "选择两个不同的运行，点击「开始对比」查看 B 相对 A 的耗时变化。"
-        : "选择一次运行，点击「开始分析」查看时间轴和事件关系。";
+      : "";
 }
 handlePill("runMode", (i) => {
   if (paired === (i === 1)) return;
@@ -1690,6 +1783,9 @@ async function loadRuns(initial = false) {
         $("base").value = preset.base;
       if (!$("analyze").disabled) $("selectRuns").requestSubmit();
     }
+    if (id !== requestID) return;
+    if (!runList.length) $("message").textContent = "";
+    runBoard.show();
   } catch (err) {
     if (id === requestID) $("message").textContent = err.message;
   }
@@ -1698,6 +1794,15 @@ $("selectRuns").onsubmit = async (e) => {
   e.preventDefault();
   runOptions.open = false;
   resetResult();
+  if (paired && !swapped) {
+    // Scaling only reads correctly from fewer cards to more.
+    const cards = (id) =>
+      runList.find((x) => x.run_dir === $(id).value)?.gpus || 0;
+    if (cards("target") && cards("base") > cards("target")) {
+      [$("base").value, $("target").value] = [$("target").value, $("base").value];
+      ensurePair();
+    }
+  }
   const id = requestID,
     body = {
       ...(paired
@@ -1711,6 +1816,7 @@ $("selectRuns").onsubmit = async (e) => {
     $("message").textContent = "请选择不同的运行";
     return;
   }
+  runBoard.hide();
   $("message").textContent = "正在解析 Trace，首次分析可能需要一些时间…";
   $("analyze").disabled = true;
   try {
@@ -1730,11 +1836,23 @@ $("selectRuns").onsubmit = async (e) => {
     }
     $("files").hidden = !result.downloads.length;
     if (!names.length) {
-      $("message").textContent = "未找到共有阶段，请检查采集窗口。";
+      $("message").textContent = [
+        paired ? "未找到共有阶段。" : "没有可归因的完整步骤，请延长采集窗口。",
+        paired && phaseSummary(result.comparison.a),
+        phaseSummary(result.comparison.b),
+      ].filter(Boolean).join(" · ");
       return;
     }
-    $("phase").replaceChildren(...names.map((n) => new Option(n, n)));
-    $("phase").value = names.includes("decode") ? "decode" : names[0];
+    $("phase").replaceChildren(...names.map((n) => {
+      const steps = result.comparison.phases[n].steps?.b;
+      const label = n === "source" ? "整段采集" : n[0].toUpperCase() + n.slice(1);
+      return new Option(!paired && steps ? label + " · " + steps + " 步" : label, n);
+    }));
+    $("phase").title = "仅显示有完整步骤可归因的阶段，对比时取两次运行的交集";
+    const target = !paired && result.comparison.b.phase_coverage?.mode;
+    $("phase").value = names.includes(target) ? target :
+      target === "prefill" && names.includes("mixed") ? "mixed" :
+      names.includes("decode") ? "decode" : names[0];
     $("result").hidden = false;
     if (new URLSearchParams(location.search).get("view") === "gap") tab = 8;
     changePhase();
@@ -1761,11 +1879,8 @@ runOptions.onkeydown = (e) => {
 $("depth").oninvalid = () => {
   runOptions.open = true;
 };
-$("reload").onclick = () => {
-  runOptions.open = false;
-  loadRuns();
-};
-for (const k of ["base", "target", "depth"])
+$("reload").onclick = () => loadRuns();
+for (const k of ["base", "target"])
   $(k).onchange = () => {
     resetResult();
     ensurePair();
@@ -1779,10 +1894,9 @@ $("swap").onclick = () => {
 };
 $("guide").onclick = () => $("help").showModal();
 $("notes").onclick = () => {
-  chat = false;
-  $("conversation").hidden = $("inspect").hidden = true;
+  $("inspect").hidden = true;
   $("findings").hidden = false;
-  for (const k of ["notes", "details", "chat"])
+  for (const k of ["notes", "details"])
     $(k).setAttribute("aria-pressed", k === "notes");
 };
 document.addEventListener("keydown", (e) => {
@@ -1792,7 +1906,7 @@ document.addEventListener("keydown", (e) => {
     !e.altKey &&
     !e.target.matches("input,select,textarea") &&
     !$("help").open &&
-    !$("library").open &&
+    !$("importer").open &&
     !$("pair").hidden &&
     D &&
     tab === 5 &&
@@ -1800,121 +1914,164 @@ document.addEventListener("keydown", (e) => {
   )
     $("nextPeer")?.click();
 });
-function switchView(scaling) {
-  $("pair").hidden = scaling;
-  $("lab").hidden = !scaling;
-  $("files").hidden = scaling || !payload?.downloads?.length;
-  $("compare").classList.toggle("current", !scaling);
-  $("scaling").classList.toggle("current", scaling);
-  if (!scaling && D) drawMain();
+async function analyzeRun(id, refresh = true, base = null) {
+  if (refresh) await loadRuns();
+  const usable = (name, kind) =>
+    runList.some((r) => r.run_dir === name && r[kind] !== false);
+  if (base ? !usable(id, "compare") || !usable(base, "compare") : !usable(id, "single"))
+    throw Error("找不到该运行的 Trace，请刷新列表或检查采集结果。");
+  paired = Boolean(base);
+  $("depth").value = "";
+  configureRuns(false);
+  $("target").value = id;
+  ensurePair();
+  if (base) $("base").value = base;
+  history.replaceState(null, "", "?run=" + encodeURIComponent(id) + (base ? "&base=" + encodeURIComponent(base) : ""));
+  $("selectRuns").requestSubmit();
 }
-$("compare").onclick = () => {
-  switchView(false);
-  if (location.pathname === "/public/workspace.html")
-    history.replaceState(
-      null,
-      "",
-      payload?.single
-        ? "?run=" + encodeURIComponent(payload.comparison.b.run)
-        : location.pathname,
-    );
-};
-// Only this adapter knows about both the existing trace workspace and the run picker.
-const runPicker = (() => {
-  const dialog = $("library");
-  const onServer = location.pathname === "/public/workspace.html";
-  let generation = 0;
-  function cancelAutoReport() {
-    generation++;
-  }
-  async function analyzeRun(id, refresh = true) {
-    if (refresh) await loadRuns();
-    if (!runList.some((r) => r.run_dir === id && r.single !== false))
-      throw Error("找不到该运行的 Trace，请刷新记录或检查采集结果。");
-    paired = false;
-    $("depth").value = "";
-    configureRuns(false);
-    $("target").value = id;
-    ensurePair();
-    dialog.close();
-    if ($("pair").hidden) switchView(false);
-    history.replaceState(null, "", "?run=" + encodeURIComponent(id));
-    $("selectRuns").requestSubmit();
-  }
-  function showReport(data) {
-    scalingReports.accept(data);
-    dialog.close();
-    switchView(true);
-    history.replaceState(null, "", "?view=scaling");
-  }
-  async function open() {
-    cancelAutoReport();
-    if (dialog.open) return;
+{
+  let upload = null;
+  $("importPick").onclick = () => {
+    if ($("importLayers").reportValidity()) $("importFile").click();
+  };
+  $("importClose").onclick = () => $("importer").close();
+  $("importer").onclose = () => upload?.abort();
+  $("importFile").onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.size || file.size > 2 * 1024 ** 3)
+      return ($("importSay").textContent = "请选择非空文件，最大 2 GiB。");
+    upload = new AbortController();
+    $("importPick").disabled = true;
+    $("importSay").textContent = "正在上传并检查…";
     try {
-      const { mount } = await import("./library.js");
-      if (dialog.open) return;
-      dialog.showModal();
-      mount(dialog, {
-        onRun: (id) => analyzeRun(id),
-        onReport: showReport,
-        onClose: () => dialog.close(),
+      const query = new URLSearchParams({ name: file.name, layers: $("importLayers").value || "0" });
+      const res = await fetch("/api/library/import?" + query, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+        signal: upload.signal,
       });
-    } catch (e) {
-      dialog.close();
-      $($("pair").hidden ? "importError" : "message").textContent =
-        "无法加载实验记录 · " + e.message;
+      const reply = await res.json();
+      if (!res.ok) throw Error(reply.message);
+      $("importer").close();
+      await analyzeRun(reply.run);
+    } catch (err) {
+      if (err.name !== "AbortError") $("importSay").textContent = "没有导入：" + err.message;
+    } finally {
+      upload = null;
+      $("importPick").disabled = false;
     }
+  };
+}
+// The list of runs, and what is open right now.
+const runBoard = (() => {
+  let ticked = [];
+  const find = (id) => runList.find((r) => r.run_dir === id);
+  const parts = (id) => {
+    const m = id.match(/^\d{4}(\d\d)(\d\d)_(\d\d)(\d\d)\d\d_(?:[0-9a-f]{8}_)?(.+)$/);
+    return m ? { name: m[5], time: `${m[1]}-${m[2]} ${m[3]}:${m[4]}` } : { name: id, time: "" };
+  };
+  const when = (r) => parts(r.run_dir).time || new Date(r.updated * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const sortKey = (r) =>
+    /^\d{8}_\d{6}/.test(r.run_dir) ? r.run_dir : new Date(r.updated * 1000).toISOString().replace(/[-:]/g, "").replace("T", "_");
+  const model = (r) => (r.model || r.source || "").split("/").pop();
+  const number = (x, digits) => (Number.isFinite(x) ? x.toFixed(digits) : "—");
+
+  function draw() {
+    const query = $("runFind").value.trim().toLowerCase();
+    const rows = runList.filter((r) => `${r.run_dir} ${r.model} ${r.parallel}`.toLowerCase().includes(query));
+    rows.sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
+    // Speeds of different models say nothing about each other.
+    const most = (r) => Math.max(...runList.filter((x) => x.model === r.model).map((x) => x.output_tok_s || 0));
+    $("runRows").innerHTML = rows.map((r) => {
+      const { name } = parts(r.run_dir);
+      return `<tr data-run="${esc(r.run_dir)}" title="${esc(r.run_dir)}" class="${ticked.includes(r.run_dir) ? "ticked" : ""}"><td>${
+        r.compare === false ? "" : `<input type="checkbox" ${ticked.includes(r.run_dir) ? "checked" : ""} aria-label="对比 ${esc(name)}" />`
+      }</td><td><button type="button" ${r.single === false ? "disabled" : ""}>${esc(name)}</button></td><td>${esc(model(r))}</td><td>${r.parallel ? `<em>${esc(r.parallel)}</em>` : "—"}</td><td>${r.concurrency ?? "—"}</td><td class="bar"><i style="width:${r.output_tok_s ? (100 * r.output_tok_s) / most(r) : 0}%"></i><b>${number(r.output_tok_s, 0)}</b></td><td>${number(r.tpot_ms, 1)}</td><td>${esc(when(r))}</td></tr>`;
+    }).join("") || `<tr><td colspan="8">${runList.length ? "没有匹配的运行" : "还没有带 Trace 的运行。可以导入一份，或在环境配置里打开采集后跑一次。"}</td></tr>`;
+    const pair = $("runPair");
+    pair.hidden = ticked.length !== 2;
+    if (!pair.hidden) pair.textContent = "对比选中的两次";
+    $("runHint").textContent = ticked.length === 1
+      ? `已选 ${parts(ticked[0]).name}，再勾一个来对比`
+      : "点一行直接打开，勾选两行可以对比";
   }
-  async function scaling() {
-    if (!onServer || scalingReports.loaded()) return;
-    const id = ++generation;
-    const current = () =>
-      id === generation &&
-      !$("lab").hidden &&
-      !dialog.open &&
-      !scalingReports.loaded();
-    try {
-      const { reports } = await loadJSON("/api/library");
-      if (reports.length !== 1 || !current()) return;
-      const data = await loadJSON("/api/library/scaling", {
-        report: reports[0],
-      });
-      if (current()) showReport(data);
-    } catch (e) {
-      if (current()) $("importError").textContent = e.message;
+  // A is the smaller or earlier run, so B reads as the change.
+  function order(ids) {
+    const [a, b] = ids.map(find).sort((x, y) => (x.gpus || 0) - (y.gpus || 0) || x.run_dir.localeCompare(y.run_dir));
+    return b.baselines && !b.baselines.includes(a.run_dir) ? [b, a] : [a, b];
+  }
+  function show(keep = []) {
+    ticked = keep.filter((id) => find(id)?.compare !== false);
+    $("runBoard").hidden = false;
+    $("nowRun").hidden = true;
+    $("selectRuns").classList.remove("opened");
+    draw();
+  }
+  function hide() {
+    $("runBoard").hidden = true;
+    const chip = (id, side) => {
+      const r = find(id), { name } = parts(id);
+      return `<span class="runChip" title="${esc(id)}">${side ? `<u>${side}</u>` : ""}<b>${esc(name)}</b>${[r?.parallel, r?.concurrency != null && "并发 " + r.concurrency, model(r || {})].filter(Boolean).map((x) => `<small>${esc(x)}</small>`).join("")}</span>`;
+    };
+    $("nowRun").innerHTML = `<button type="button" id="backRuns">‹ 全部运行</button>${
+      paired
+        ? chip($("base").value, "A") + `<button type="button" id="swapRuns" title="交换 A 和 B" aria-label="交换 A 和 B">⇄</button>` + chip($("target").value, "B")
+        : chip($("target").value) + `<a href="/api/profile/archive?run_dir=${encodeURIComponent($("target").value)}">下载 Trace</a>` + (find($("target").value)?.compare === false ? "" : '<button type="button" id="pickSecond">＋ 对比另一次</button>')
+    }`;
+    $("nowRun").hidden = false;
+    $("selectRuns").classList.add("opened");
+  }
+  function back(keep) {
+    resetResult();
+    history.replaceState(null, "", location.pathname);
+    show(keep);
+  }
+  const start = (id, base) =>
+    analyzeRun(id, false, base).catch((err) => ($("message").textContent = err.message));
+  $("runRows").onclick = (e) => {
+    const row = e.target.closest("[data-run]");
+    if (!row) return;
+    const id = row.dataset.run;
+    if (e.target.closest("td") === row.cells[0]) {
+      if (find(id).compare === false) return;
+      ticked = ticked.includes(id) ? ticked.filter((x) => x !== id) : [...ticked, id].slice(-2);
+      return draw();
     }
-  }
-  async function init() {
-    if (!onServer) return;
-    $("runsTab").hidden = false;
-    $("runsTab").onclick = open;
-    dialog.addEventListener("close", () => {
-      if (new URLSearchParams(location.search).get("view") === "runs")
-        history.replaceState(null, "", location.pathname);
-    });
-    $("file").addEventListener("change", cancelAutoReport);
-    const query = new URLSearchParams(location.search);
-    if (query.get("view") === "runs") await open();
-    else if (query.get("view") === "scaling") await scaling();
-    else if (query.has("run")) {
-      try {
-        await analyzeRun(query.get("run"), false);
-      } catch (err) {
-        $("message").textContent = err.message;
-      }
-    } else if (!runList.length) await open();
-  }
-  return { init, scaling };
+    if (find(id).single !== false) start(id);
+  };
+  $("runFind").oninput = draw;
+  $("runImport").onclick = () => {
+    $("importSay").textContent = "";
+    $("importer").showModal();
+  };
+  $("runPair").onclick = () => {
+    const [a, b] = order(ticked);
+    start(b.run_dir, a.run_dir);
+  };
+  $("nowRun").onclick = (e) => {
+    const id = e.target.closest("button")?.id;
+    if (id === "backRuns") back([]);
+    if (id === "pickSecond") back([$("target").value]);
+    if (id === "swapRuns") {
+      swapped = !swapped;
+      start($("base").value, $("target").value);
+    }
+  };
+  return { show, hide };
 })();
-$("scaling").onclick = () => {
-  switchView(true);
-  if (location.pathname === "/public/workspace.html")
-    history.replaceState(null, "", "?view=scaling");
-  runPicker.scaling();
-};
 document.addEventListener("DOMContentLoaded", async () => {
-  if (new URLSearchParams(location.search).get("view") === "scaling")
-    switchView(true);
   await loadRuns(true);
-  await runPicker.init();
+  const query = new URLSearchParams(location.search);
+  if (query.has("run"))
+    analyzeRun(query.get("run"), false, query.get("base")).catch((err) => ($("message").textContent = err.message));
+});
+window.vapPage = () => ({
+  page: "Trace 分析",
+  run: $("target").value,
+  baseline: paired ? $("base").value : null,
+  phase: $("phase").value,
+  ...(D ? { attached_evidence: refs.map(plainEvidence), looking_at: chosen && plainEvidence(chosen) } : {}),
 });

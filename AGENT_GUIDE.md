@@ -126,17 +126,22 @@ their safety level.
 
 These tools inspect state without changing a process or configuration:
 
-- `get_config`: read the saved VAP configuration;
+- `get_config`: read the active page configuration (with secrets masked) or the saved VAP configuration;
 - `get_run_status`: inspect the current run state;
 - `read_log_file`: read an approved VAP log;
-- `inspect_latest_trace`: inspect trace metadata and a bounded preview;
-- `run_perfetto_sql`: execute one whitelisted Perfetto SQL preset;
-- `run_torchprofiler_skill`: execute a structured trace-analysis workflow.
+- `get_machine` / `get_machine_test`: inspect measured GPU compute, memory, disk, interconnect speeds, and hardware faults for a host;
+- `list_collections` / `get_collection`: inspect batch experiment Collections, changed options, statuses, and results;
+- `find_options` / `check_experiments`: query the selected vLLM Docker image's real CLI options and validate batch rows;
+- `recommend_layout`: rank measured configurations in a Collection under TTFT, TPOT, request-share, and GPU-count goals;
+- `explain_layout`: compare one measured run of a Collection against tested hardware limits (per-token ms by part, layout cost, software gap, and runtime issues);
+- `inspect_latest_trace`, `analyze_layer_overlap`, `compare_runs`, `investigate_kernel`: inspect trace metadata, per-layer attribution, A/B run comparisons, and per-call kernel peers;
+- `run_perfetto_sql` / `run_torchprofiler_skill`: execute whitelisted Perfetto SQL presets and structured trace workflows.
 
 ### Safe Tools
 
-These tools perform bounded checks or prepare information:
+These tools perform bounded checks or prepare information without starting GPU workloads:
 
+- `change_config`: update the configuration draft on the **环境配置** page (secrets remain protected and changes can be undone in the UI);
 - `validate_config`: run strict Pydantic and runtime validation;
 - `check_ports`: check required and optional local ports;
 - `check_resources`: check model paths, Docker image, devices, and mounts;
@@ -145,10 +150,11 @@ These tools perform bounded checks or prepare information:
 
 ### Approval-required Tools
 
-These tools affect running processes:
+These tools start, mutate, or stop workloads on GPU hosts:
 
-- `start_run`: start the validated profiling workflow;
-- `stop_run`: terminate the active workflow.
+- `start_run` / `stop_run`: start or terminate a single profiling workflow;
+- `test_machine`: run the standalone GPU, memory, disk, and interconnect hardware test on selected cards;
+- `run_experiments` / `control_collection`: create or append batch experiments in a Collection, or start/pause/stop/retry/capture traces for a Collection.
 
 The Agent must return an approval request and wait for explicit user approval
 before either tool is executed.

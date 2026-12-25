@@ -126,7 +126,7 @@ def build_hardware_model(  # pylint: disable=too-many-arguments
         )
     identity = {
         "hostname": socket.gethostname(),
-        "boot_id": read_boot_id(),
+        "boot_id": (source or {}).get("boot_id") or read_boot_id(),
         **(source or {}),
     }
     ptp_us = ptp_uncertainty_us(

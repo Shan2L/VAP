@@ -1,31 +1,16 @@
 // Shared log drawer. Keep the main page mounted during log inspection.
 (() => {
   if (location.protocol === "file:") return;
-  // Only the Windows loopback profiles have a local batch coordinator.
-  const profile = { 18998: "cse8", 19007: "cse17", 18992: "wsl" }[
-    location.port
-  ];
-  const tools = document.querySelector(".vapBar .toolNav");
-  if (tools && profile && location.hostname === "127.0.0.1") {
-    const batches = document.createElement("a");
-    batches.className = "nav";
-    batches.textContent = "批量实验";
-    batches.title = "在新标签页安排重复计时、查看批次报告";
-    batches.href = "http://localhost:18990/studio/batches?target=" + profile;
-    batches.target = "_blank";
-    batches.rel = "noopener noreferrer";
-    tools.before(batches);
-  }
   const host = document.createElement("vap-console");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
     <style>
-      :host{display:block;position:fixed;z-index:35;inset:auto 0 0;height:var(--dock-h);font:500 12px/1.45 var(--vap-sans,system-ui);color:#dce9f9;background:#09121f;box-shadow:0 -6px 18px #01070e30;color-scheme:dark}
+      :host{display:block;position:fixed;z-index:35;inset:auto 0 0;height:var(--dock-h);font:500 12px/1.45 var(--vap-sans,system-ui);font-variant-numeric:tabular-nums;color:#dce9f9;background:rgba(8,14,25,.92);backdrop-filter:blur(14px);box-shadow:0 -10px 28px rgba(1,6,15,.55);color-scheme:dark}
       :host([hidden]),[hidden]{display:none!important}
       *{box-sizing:border-box}
       #bar,#tools,button,a{display:flex;align-items:center;gap:7px}
-      #bar{height:36px;padding:0 max(2.5vw, (100vw - 1390px)/2);background:linear-gradient(100deg,#112134,#0e1a2a);border-top:1px solid #344b63;gap:12px;cursor:pointer}
+      #bar{height:36px;padding:0 max(2.5vw, (100vw - 1390px)/2);background:linear-gradient(100deg,rgba(15,27,44,.94),rgba(10,18,31,.96));border-top:1px solid rgba(148,188,232,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.04);gap:12px;cursor:pointer}
       #title{color:#eaf6ff;font-weight:600}
       #title .icon{color:#74e6cd}
       #state{white-space:nowrap;display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:#a9bdd3}
@@ -34,11 +19,14 @@
       #state[data-state=error]{color:#ff95a3}
       #name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a5bbd4;font:12px var(--vap-mono,monospace)}
       .spacer{flex:1}
-      button,a{border:0;border-radius:5px;padding:0 7px;background:transparent;color:#b4c7dd;font:inherit;text-decoration:none;cursor:pointer;white-space:nowrap;min-height:26px}
-      button:hover,a:hover{color:white;background:#233950}
+      button,a{border:0;border-radius:6px;padding:0 8px;background:transparent;color:#b4c7dd;font:inherit;text-decoration:none;cursor:pointer;white-space:nowrap;min-height:26px;transition:background .15s,color .15s}
+      button:hover,a:hover{color:white;background:rgba(148,188,232,.12)}
+      #tbLink{border:1px solid rgba(107,225,200,.32);background:rgba(20,58,64,.55);color:#9ef5e1;font-size:11.5px}
+      #tbLink:hover{background:rgba(26,76,82,.8);color:#eafffa}
       :focus-visible{outline:2px solid #85dbc9;outline-offset:-2px}
       button:disabled{opacity:.45;cursor:default}
       .icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+      #stop{border:1px solid #7a4048;color:#ffa9b3;padding:0 11px}#stop:hover{background:#4a232b}
       #title{padding-left:2px}#expand{gap:6px}
       #grip{position:absolute;top:-4px;height:9px;left:0;right:0;cursor:ns-resize;touch-action:none}
       #grip:after{content:"";display:block;height:3px;width:55px;border-radius:8px;margin:3px auto;background:#516b85}
@@ -60,7 +48,9 @@
       </button>
       <span id="state" role="status">读取状态…</span><span id="name"></span>
       <span class="spacer"></span>
-      <a id="standalone" href="/public/index.html#console" title="独立控制台、停止实验和 Trace 工具" aria-label="独立控制台"><svg class="icon" viewBox="0 0 20 20"><path d="M8 4H3v13h13v-5m-6-2 7-7m-6 0h6v6"/></svg></a>
+      <a id="tbLink" href="/tensorboard/" target="_blank" rel="noopener" hidden>TensorBoard ↗</a>
+      <button id="stop" hidden>停止实验</button>
+      <a id="standalone" href="/public/index.html#console" title="打开完整日志页，含 TensorBoard 和 Perfetto" aria-label="打开完整日志页"><svg class="icon" viewBox="0 0 20 20"><path d="M8 4H3v13h13v-5m-6-2 7-7m-6 0h6v6"/></svg></a>
       <button id="max" aria-label="最大化控制台" title="最大化控制台" hidden></button>
       <button id="expand" aria-controls="panel" aria-expanded="false"></button>
     </div>
@@ -75,9 +65,6 @@
       <pre tabindex="0" id="text" aria-label="日志内容"></pre>
     </section>`;
   const $ = (id) => root.getElementById(id);
-  const link = document.querySelector(
-    '.vapBar a[href="/public/index.html#console"]',
-  );
   const tabs = Array.from(root.querySelectorAll(".channel"));
   const files = ["vap_log.txt", "vllm_deploy.log", "vllm_bench.log"];
   const key = "vap.console.layout";
@@ -127,7 +114,8 @@
       text.scrollTop = text.scrollHeight;
   }
   function layout() {
-    host.hidden = external && document.body.dataset.page !== "agent";
+    // Inside the agent panel the page around it already has a console.
+    host.hidden = external && (document.body.dataset.page !== "agent" || window !== window.parent);
     $("panel").hidden = $("max").hidden = !expanded;
     $("grip").hidden = !expanded || full;
     $("max").title = full ? "还原高度" : "最大化控制台";
@@ -142,8 +130,8 @@
       icon(expanded ? "M5 8l5 5 5-5" : "M5 12l5-5 5 5");
     $("expand").title = expanded ? "收起控制台" : "展开控制台";
     $("expand").setAttribute("aria-label", $("expand").title);
-    for (const button of [$("title"), $("expand"), link])
-      button?.setAttribute("aria-expanded", String(expanded && !host.hidden));
+    for (const button of [$("title"), $("expand")])
+      button.setAttribute("aria-expanded", String(expanded && !host.hidden));
     resize();
     showLog();
   }
@@ -162,7 +150,11 @@
     if (!expanded || host.hidden) return;
     const file = files[channel],
       info = latest?.logs?.[file];
-    const data = info?.content || (!channel && latest?.output) || "";
+    const content = info?.content || (!channel && latest?.output) || "";
+    const data =
+      latest?.failure && channel < 2
+        ? content + "\n\n实验失败：" + latest.failure
+        : content;
     const message =
       data ||
       (latest?.running
@@ -202,9 +194,16 @@
       : state.exit_code === 0
         ? "已完成"
         : state.exit_code != null
-          ? "已结束 · " + state.exit_code
+          ? state.failure
+            ? "失败"
+            : "已结束 · " + state.exit_code
           : "空闲";
-    $("name").textContent = (state.run_dir || "").split("/").pop();
+    $("stop").hidden = !state.running || state.stop_requested;
+    $("tbLink").hidden = !state.tensorboard_ready;
+    if ($("stop").hidden && sure) settle();
+    $("name").textContent =
+      state.failure || (state.run_dir || "").split("/").pop();
+    $("name").title = $("name").textContent;
     showLog();
   }
   async function refresh() {
@@ -230,21 +229,35 @@
       );
     }
   }
-  link?.addEventListener("click", (e) => {
-    if (
-      host.hidden ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button
-    )
+  let sure = null;
+  function settle() {
+    clearTimeout(sure);
+    sure = null;
+    $("stop").textContent = "停止实验";
+  }
+  $("stop").onclick = async () => {
+    if (!sure) {
+      $("stop").textContent = "再点一次确认停止";
+      sure = setTimeout(settle, 4000);
       return;
-    e.preventDefault();
-    toggle();
-  });
+    }
+    settle();
+    $("stop").disabled = true;
+    try {
+      const res = await fetch("/api/run/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) throw Error((await res.json()).message);
+      refresh();
+    } catch (error) {
+      $("name").textContent = "没有停止：" + (error.message || "请求失败");
+    }
+    $("stop").disabled = false;
+  };
   $("bar").onclick = (e) => {
-    if (!e.target.closest("#max,a")) toggle();
+    if (!e.target.closest("#max,#stop,a")) toggle();
   };
   $("max").onclick = (event) => {
     // layout() replaces the clicked SVG before the event reaches the bar.

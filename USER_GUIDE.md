@@ -2,9 +2,10 @@
 
 <div class="vap-lead" markdown>
 
-This guide is intended for users who need to deploy vLLM, run benchmarks, collect
-PyTorch profiler traces, and analyze the results with TensorBoard, Perfetto, or
-the VAP Agent.
+This guide is intended for engineers who use VAP to connect to ROCm GPU servers,
+verify hardware health, run repeatable single or batch vLLM benchmarks, recommend
+parallel layouts under TTFT/TPOT SLOs, and attribute bottlenecks with Torch
+Profiler traces, Perfetto, TensorBoard, or the VAP Agent.
 
 </div>
 
@@ -44,8 +45,8 @@ VAP supports both Web UI and CLI workflows. New users should start with the Web 
 
 Before installation, confirm that:
 
-- The operating system is Linux x86_64. The bundled installation script does not currently support other platforms.
-- The Docker daemon is running, and the current user has permission to access Docker.
+- Target GPU execution hosts run Linux x86_64 with Docker and AMD ROCm devices (`/dev/kfd`, `/dev/dri/renderD*`). The bundled `install.sh` installs on Linux x86_64; a Windows or Linux workstation can also run the VAP controller UI and drive remote Linux GPU hosts over SSH without installing VAP on those targets (see `windows/README.md`).
+- The Docker daemon is running on the execution host, and the user has permission to access Docker.
 - The model directory and required ROCm devices exist on the host.
 - The Docker image specified in the configuration already exists locally.
 - Port `8899`, the vLLM port, and the TensorBoard port are available. Perfetto
@@ -359,6 +360,27 @@ without Torch Profiler, traces, TensorBoard, or Perfetto.
 - `profile_num_prompts`: Optional positive request count for the trace pass (`vllm_bench_profile.log`). The timed benchmark keeps its original count. Choose enough requests to reach the capture window.
 - `tensorboard_port`: TensorBoard listening port; defaults to `6006`. Only checked when profiling is enabled.
 
+Use **实验启动 → 实验参数 → Torch Profiler** to select a capture target.
+The new modes use the benchmark client's [native profiling switch](https://github.com/vllm-project/vllm/blob/main/vllm/benchmarks/serve.py) after the initial test request and warmups.
+Keep `--profile` out of `vllm_bench_cfg`. Only the second pass uses it.
+
+| `capture_mode` | Launcher preset (skip / limit) | Behavior |
+| --- | --- | --- |
+| `manual` | Existing values | Default for older configurations. VAP starts profiling before launching the second client. |
+| `prefill` | 0 / 16 | Start with the first wave. Check Mixed if generation is already in flight. |
+| `decode` | 12 / 20 | Skip a positive number of engine steps. Increase the delay for longer prompts. |
+| `mixed` | 0 / 64 | Stagger arrivals at `mixed_request_rate` (default 50 requests/s) in the trace pass only. Use concurrency, output length and request count of at least 2. |
+| `full` | 0 / 0 | No limit for the selected trace pass. Reduce `profile_num_prompts` first on memory-constrained hosts. |
+
+For JSON configurations set the delay and limit explicitly. The scheduler
+determines phase coverage. A prefilling request sharing a step with a generating
+request produces a Mixed marker. Check `phase_coverage.json` in the run directory
+for per-rank counts and the min/max across ranks. Only CPU step annotations
+count. A missing marker is inconclusive when the trace has no recognized steps.
+Full records observed phases without claiming every request was captured.
+Attribution also needs matched GPU launches and a following step boundary.
+The last annotated step can therefore appear in coverage only.
+
 Collecting stacks, memory events, and shapes increases trace size and runtime
 overhead. Enable these options as needed for the issue being investigated.
 
@@ -481,7 +503,7 @@ Optional environment variables:
 
 ```bash
 export VAP_LLM_BASE_URL="https://llm-api.amd.com/OpenAI"
-export VAP_LLM_MODEL="gpt-5.6-sol"
+export VAP_LLM_MODEL="gpt-6-luna"
 export VAP_LLM_TIMEOUT_SEC=180
 export VAP_AGENT_MAX_TOOL_ROUNDS=8
 ```

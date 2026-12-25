@@ -1,20 +1,28 @@
 /* Common VAP navigation and surface tokens. Loaded after the page styles. */
+@import "/public/fonts.css";
+
 :root {
-  --vap-sans: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
-  --vap-mono: "Cascadia Mono", Consolas, monospace;
+  --vap-sans: Geist, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --vap-mono: Plex, "Cascadia Mono", Consolas, monospace;
+  --vap-bg: #070b12;
+  --vap-well: #080e18;
   --vap-page:
-    radial-gradient(ellipse at 30% -35%, #1d3958, transparent 54%),
-    linear-gradient(130deg, #0a111b, #070c14);
-  --vap-panel: linear-gradient(138deg, #131f30, #0c1420 82%);
-  --vap-border: #293e54;
-  --vap-dim: #a6b9d1;
-  --vap-text: #ecf2ff;
+    radial-gradient(ellipse 80% 50% at 24% -18%, rgba(28, 63, 98, 0.42), transparent 62%),
+    radial-gradient(ellipse 60% 45% at 88% 108%, rgba(20, 62, 68, 0.2), transparent 58%),
+    linear-gradient(145deg, #090f19 0%, #060a11 100%);
+  --vap-panel: linear-gradient(155deg, rgba(18, 29, 46, 0.94), rgba(11, 18, 30, 0.96) 86%);
+  --vap-border: rgba(148, 188, 232, 0.13);
+  --vap-border-subtle: rgba(148, 188, 232, 0.08);
+  --vap-dim: #9cb0ca;
+  --vap-text: #eef4ff;
   --vap-accent: #6be1c8;
-  --vap-field: #0b1421;
-  --vap-control: #1d283b;
-  --vap-edge: #36445f;
-  --vap-focus: #9ac9ff;
-  --vap-shadow: inset 0 1px #9fd9ff0d, 0 10px 35px #02071340;
+  --vap-field: #08101c;
+  --vap-control: rgba(25, 38, 58, 0.78);
+  --vap-edge: rgba(148, 188, 232, 0.2);
+  --vap-focus: #89c4ff;
+  --vap-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 14px 36px -10px rgba(2, 6, 15, 0.72);
   --vap-width: min(95vw, 1390px);
   --vap-height: 54px;
 }
@@ -25,15 +33,30 @@ html[data-theme="dark"] body.vapControl {
   background-attachment: fixed;
   color: var(--vap-text);
   font: 450 13px/1.5 var(--vap-sans);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   --mono: var(--vap-mono);
+}
+body.vapAnalysis::before,
+body.vapFabric::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.022;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 .vapAnalysis main,
 .vapControl main,
 .vapFabric main {
+  position: relative;
+  z-index: 1;
   width: var(--vap-width);
 }
 header.vapBar {
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -46,20 +69,21 @@ header.vapBar {
   padding: 0 max(2.5vw, (100vw - 1390px)/2);
   gap: 20px;
   border-bottom: 1px solid var(--vap-border);
-  background: #0a101bf5;
+  background: rgba(8, 13, 23, 0.84);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.025);
   color: var(--vap-text);
   font: 500 13px/1.45 var(--vap-sans);
-  box-shadow: none;
   overflow: visible;
 }
 .vapBar .logo {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 21px 0 0;
-  border-right: 1px solid #304155;
-  font: 730 19px/1.2 var(--vap-sans);
-  letter-spacing: -0.7px;
+  gap: 8px;
+  padding: 0 20px 0 0;
+  border-right: 1px solid var(--vap-border);
+  font: 700 18.5px/1.2 var(--vap-sans);
+  letter-spacing: -0.6px;
   color: var(--vap-text);
   text-decoration: none;
 }
@@ -67,7 +91,7 @@ header.vapBar {
   display: block;
   width: 24px;
   height: 22px;
-  filter: none;
+  filter: drop-shadow(0 0 10px rgba(107, 225, 200, 0.22));
 }
 .vapBar .logo svg path:first-child {
   fill: var(--vap-accent);
@@ -77,8 +101,8 @@ header.vapBar .nav {
   align-items: center;
   justify-content: center;
   height: 100%;
-  padding: 0 4px;
-  gap: 0;
+  padding: 0 6px;
+  gap: 5px;
   font: 500 13px/1.4 var(--vap-sans);
   background: transparent;
   box-shadow: none;
@@ -89,21 +113,31 @@ header.vapBar .nav {
   white-space: nowrap;
   position: relative;
   cursor: pointer;
-  transition: color 0.16s;
+  transition: color 0.18s ease;
+}
+header.vapBar .nav svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  color: var(--vap-accent);
 }
 header.vapBar .nav::after {
   content: "";
   position: absolute;
-  inset: auto 0 -1px;
+  inset: auto 2px -1px;
   height: 2px;
+  border-radius: 2px 2px 0 0;
   background: var(--vap-accent);
+  box-shadow: 0 -2px 10px rgba(107, 225, 200, 0.45);
   transform: scaleX(0);
-  transition: transform 0.17s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 header.vapBar .nav.current,
 header.vapBar .nav:hover {
-  color: #d8ffff;
-  text-shadow: 0 0 16px #64e6ed66;
+  color: #f0fdfa;
+  text-shadow: 0 0 18px rgba(107, 225, 200, 0.32);
   background: none;
   box-shadow: none;
 }
@@ -113,6 +147,28 @@ header.vapBar .nav:hover::after {
 }
 .vapBar .ml {
   margin-left: auto;
+}
+header.vapBar .language {
+  flex: none;
+  height: 28px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: var(--vap-dim);
+  font: 500 12px/1 var(--vap-sans);
+  cursor: pointer;
+  transition: color 0.16s, border-color 0.16s;
+}
+header.vapBar .language:hover {
+  border-color: var(--vap-edge);
+  color: var(--vap-text);
+}
+.vapBar .ml:not([hidden]) ~ .language {
+  margin-left: 0;
 }
 .vapBar .nav:focus-visible,
 .vapBar .logo:focus-visible,
@@ -132,28 +188,44 @@ html[data-theme="dark"] .vapControl :is(section, .workspace-tabs) {
 .vapAnalysis .upload,
 .vapFabric button.primary,
 html[data-theme="dark"] .vapControl button.primary {
-  background: var(--vap-accent);
-  border: 1px solid #81efd7;
-  color: #062c2a;
-  box-shadow: inset 0 1px #ffffff29;
+  background: linear-gradient(180deg, #7df2da 0%, #52d7bd 100%);
+  border: 1px solid #8ef5e0;
+  color: #042622;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 10px rgba(82, 215, 189, 0.18);
   font-weight: 650;
   border-radius: 7px;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.1s ease;
 }
 .vapAnalysis #selectRuns #analyze:hover:not(:disabled),
 .vapAnalysis .upload:hover,
 .vapFabric button.primary:hover:not(:disabled),
 html[data-theme="dark"] .vapControl button.primary:hover:not(:disabled) {
-  background: #8deed8;
-  border-color: #99ffed;
-  color: #062c2a;
+  background: linear-gradient(180deg, #92f7e2 0%, #64e2c9 100%);
+  border-color: #a8ffee;
+  color: #03201d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 4px 18px rgba(107, 225, 200, 0.28);
+}
+.vapAnalysis :is(button, .btn):active:not(:disabled),
+.vapFabric :is(button, .btn):active:not(:disabled),
+html[data-theme="dark"] .vapControl button:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.985);
 }
 .vapAnalysis #selectRuns #analyze:disabled,
 .vapFabric button.primary:disabled,
 html[data-theme="dark"] .vapControl button.primary:disabled {
-  background: var(--vap-control);
-  border-color: var(--vap-edge);
+  background: rgba(24, 37, 56, 0.65);
+  border-color: var(--vap-border);
+  box-shadow: none;
   color: var(--vap-dim);
-  opacity: 0.64;
+  opacity: 0.56;
 }
 .vapControl #launchShell {
   position: sticky;
@@ -216,30 +288,30 @@ html[data-theme="dark"] .vapControl button.primary:disabled {
   box-shadow: inset 3px 0 var(--accent);
 }
 :root[data-theme="dark"] .vapControl {
-  --bg: #070c14;
-  --surface: #111c2c;
-  --surface-2: #152337;
-  --surface-3: #21334d;
+  --bg: #070b12;
+  --surface: #0c1422;
+  --surface-2: #111c2e;
+  --surface-3: #18273e;
   --border: var(--vap-border);
   --border-strong: var(--vap-edge);
-  --border-hover: #5a75a6;
+  --border-hover: rgba(148, 188, 232, 0.38);
   --text: var(--vap-text);
-  --text-2: #b9cbe2;
+  --text-2: #bdd0e7;
   --text-3: var(--vap-dim);
   --accent: var(--vap-accent);
   --accent-fill: #24625f;
   --accent-fill-hover: #347873;
-  --accent-soft: #18353e;
-  --accent-border: #356c70;
-  --ring: #6be1c829;
+  --accent-soft: rgba(107, 225, 200, 0.1);
+  --accent-border: rgba(107, 225, 200, 0.34);
+  --ring: rgba(107, 225, 200, 0.2);
   --input-bg: var(--vap-field);
-  --log-bg: #09121f;
+  --log-bg: #08101c;
   --log-text: #c6d9ef;
   --pre-bg: var(--vap-field);
-  --code-bg: #172639;
-  --header-bg: #0a101bf2;
+  --code-bg: #142235;
+  --header-bg: rgba(8, 13, 23, 0.86);
   --font-sans: var(--vap-sans);
-  --radius: 7px;
+  --radius: 8px;
 }
 html[data-theme="dark"]
   .vapControl
@@ -249,15 +321,46 @@ html[data-theme="dark"]
 .vapFabric #workspaceTabs {
   background: var(--vap-control);
   border-color: var(--vap-edge);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 html[data-theme="dark"]
   .vapControl
   .actions
   button:not(.primary, .danger, .tensorboard-ready):hover:not(:disabled),
 .vapFabric .actions button:not(.primary, .bare):hover:not(:disabled) {
-  background: #2a3955;
-  border-color: #5a75a6;
+  background: rgba(38, 57, 86, 0.88);
+  border-color: rgba(148, 188, 232, 0.36);
+}
+/* Quiet utility tier: secondary I/O tools stay clean until hovered */
+.vapFabric .actions :is(#undo, #import, #export, #advanced) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--vap-dim);
+}
+.vapFabric .actions :is(#undo, #import, #export, #advanced):hover:not(:disabled) {
+  background: rgba(148, 188, 232, 0.09);
+  border-color: rgba(148, 188, 232, 0.16);
+  color: var(--vap-text);
+}
+.vapFabric .actions #batch {
+  border-color: rgba(107, 225, 200, 0.34);
+  background: rgba(20, 56, 62, 0.55);
+  color: #b4f8e8;
+}
+.vapFabric .actions #batch:hover:not(:disabled) {
+  border-color: rgba(107, 225, 200, 0.58);
+  background: rgba(25, 72, 78, 0.75);
+  color: #e6fff9;
+}
+.vapAnalysis header.vapBar :is(#guide, #files > summary) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--vap-dim);
+}
+.vapAnalysis header.vapBar :is(#guide, #files > summary):hover {
+  background: rgba(148, 188, 232, 0.09);
+  color: var(--vap-text);
 }
 .vapFabric {
   --stroke: var(--vap-border);
@@ -444,9 +547,6 @@ html[data-theme="dark"] .vapControl .workspace-tab.active:hover {
 .vapControl .workspace-tab {
   min-width: 0;
 }
-.kgEntry:has(.kgName:not(:disabled)) {
-  cursor: pointer;
-}
 
 /* Common navigation into live logs and Agent. */
 header.vapBar .toolNav { gap: 6px; }
@@ -503,8 +603,36 @@ body.vapFabric {height:calc(100dvh - var(--vap-reserved,0px))}
 body.vapAnalysis {box-sizing:border-box;padding-bottom:var(--vap-reserved,0px)}
 body.vapControl[data-page="agent"] .agent-panel{height:calc(100dvh - var(--header-h) - 16px - var(--vap-reserved,0px))}
 header.vapBar .toolNav[aria-expanded=true]{color:var(--vap-accent)}
+header.vapBar .nav[aria-disabled=true]{opacity:.45;cursor:default;pointer-events:none}
 body.vapFabric #toast {bottom:calc(20px + var(--vap-reserved,0px))}
 @media(min-width:841px){
  body.vapFabric #layout #net{height:calc(clamp(245px,100dvh - 405px - var(--vap-reserved,0px),465px) + var(--rowHeight,0px))}
  body.vapFabric #layout #net.withRates{height:calc(clamp(316px,100dvh - 405px - var(--vap-reserved,0px),480px) + var(--rowHeight,0px))}
+}
+
+/* The agent chat inside another page. */
+.embedded #launchShell { display:none; }
+.embedded body.vapControl[data-page="agent"] main { width:100%; max-width:none; margin:0; padding:0; }
+.embedded body.vapControl[data-page="agent"] .agent-panel { height:100dvh; max-height:none; border:0; border-radius:0; }
+.embedded .agent-head { padding:9px 14px; }
+.embedded .agent-head .hint { display:none; }
+.embedded .agent-message { max-width:94%; }
+.agent-plan { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 12px; margin:9px 0 0; padding:9px 0 0; border-top:1px solid var(--border); white-space:normal; font-size:12px; }
+.agent-plan dt { color:var(--text-3); white-space:nowrap; }
+.agent-plan dd { margin:0; overflow-wrap:anywhere; font-family:var(--mono); }
+#agent-evidence { display:flex; flex-wrap:wrap; gap:6px; margin:0 16px 10px; max-height:84px; overflow:auto; scrollbar-width:thin; }
+#agent-evidence[hidden] { display:none; }
+#agent-evidence span { display:inline-flex; max-width:100%; border:1px solid #35666e; border-radius:7px; background:#17363f; }
+#agent-evidence button { min-height:26px; margin:0; padding:0 4px 0 10px; border:0; background:none; box-shadow:none; color:#b5fff2; font:500 12px var(--vap-sans); }
+#agent-evidence button:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#agent-evidence button:last-child { flex:none; padding:0 9px 0 4px; color:#8fb7b9; font-size:14px; }
+#agent-evidence button:hover { color:#fff; }
+
+/* Texts of style sheets in English. */
+html[lang="en"] .vapControl .log-output:empty::before {
+  content: "No logs yet. They appear here once a run starts.";
+}
+
+html[lang="en"] .vapBar #files summary::after {
+  content: "Download";
 }

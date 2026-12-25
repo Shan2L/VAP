@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from vap.agent import runtime as agent_runtime
-from vap.agent.runtime import AgentTool, VAPAgentRuntime, trim_history
+from vap.agent.runtime import AgentTool, VAPAgentRuntime, recent_turns, shorten_results
 from vap.agent.store import AgentStore
 
 
@@ -80,7 +80,15 @@ class FakeLLM:
 
     def create(self, **kwargs):
         self.requests.append(json.loads(json.dumps(kwargs["messages"])))
-        return iter(self.responses.pop(0))
+        self.tools = kwargs.get("tools")
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return iter(response) if kwargs.get("stream") else response
+
+
+def whole_reply(text: str):
+    return NS(choices=[NS(message=NS(content=text), finish_reason="stop")])
 
 
 class AgentRuntimeTests(unittest.TestCase):
@@ -327,7 +335,7 @@ class AgentRuntimeTests(unittest.TestCase):
             [event["tool_name"] for event in result["tool_events"]], ["echo"]
         )
 
-    def test_history_trimming_keeps_whole_recent_turns(self) -> None:
+    def test_recent_turns_stay_whole(self) -> None:
         messages = [
             {"role": "user", "content": "a" * 100},
             {"role": "assistant", "content": "b" * 100},
@@ -335,11 +343,94 @@ class AgentRuntimeTests(unittest.TestCase):
             {"role": "assistant", "content": None, "tool_calls": [{"id": "t"}]},
             {"role": "tool", "tool_call_id": "t", "content": "d" * 100},
         ]
-        with patch.object(agent_runtime, "HISTORY_MAX_CHARS", 250):
-            self.assertEqual(trim_history(messages), messages[2:])
-        with patch.object(agent_runtime, "HISTORY_MAX_CHARS", 10):
-            self.assertEqual(trim_history(messages), messages[2:])
-        self.assertEqual(trim_history(messages), messages)
+        self.assertEqual(recent_turns(messages, 250), 2)
+        self.assertEqual(recent_turns(messages, 10), 2)
+        self.assertEqual(recent_turns(messages, 10000), 0)
+
+    def test_one_long_turn_gives_up_its_oldest_results(self) -> None:
+        tool = lambda k: {
+            "role": "tool",
+            "tool_call_id": k,
+            "content": k * 3000,
+        }  # noqa: E731
+        kept = shorten_results(
+            [{"role": "user", "content": "q"}, tool("a"), tool("b")], 4000
+        )
+        self.assertIn("read_result with id a", kept[1]["content"])
+        self.assertEqual(kept[2]["content"], "b" * 3000)
+
+    def talk(self, llm: FakeLLM, message: str, conversation_id: str | None = None):
+        payload = {"message": message, "conversation_id": conversation_id}
+        events = self.drive(self.runtime.stream_chat, payload, llm)
+        return events[0]["conversation_id"], events
+
+    def test_older_turns_become_a_summary(self) -> None:
+        key, _ = self.talk(
+            FakeLLM(text_chunks("b" * 900)), "limit is 60 ms " + "a" * 900
+        )
+        llm = FakeLLM(
+            whole_reply("wants 60 ms"), text_chunks("ok"), text_chunks("still")
+        )
+        with patch.object(agent_runtime, "HISTORY_MAX_CHARS", 1500):
+            _, events = self.talk(llm, "go on", key)
+            self.assertIn("limit is 60 ms", llm.requests[0][1]["content"])
+            self.assertIn("wants 60 ms", llm.requests[1][0]["content"])
+            self.assertEqual([m["content"] for m in llm.requests[1][1:]], ["go on"])
+            self.assertTrue(events[1]["tool_event"]["ok"])
+            self.talk(llm, "and now", key)
+        self.assertIn("wants 60 ms", llm.requests[2][0]["content"])
+        self.assertEqual(len(llm.requests[2]), 4)
+        self.assertEqual(len(self.store.load_messages(key)), 6)
+
+    def test_a_failed_summary_does_not_stop_the_answer(self) -> None:
+        key, _ = self.talk(FakeLLM(text_chunks("b" * 900)), "a" * 900)
+        llm = FakeLLM(RuntimeError("down"), text_chunks("ok"))
+        with patch.object(agent_runtime, "HISTORY_MAX_CHARS", 1500):
+            _, events = self.talk(llm, "go on", key)
+        self.assertFalse(events[1]["tool_event"]["ok"])
+        self.assertEqual(events[-1]["message"]["content"], "ok")
+        self.assertEqual(self.store.load_recent(key)[0], "")
+
+    def test_a_refused_length_is_retried_with_less(self) -> None:
+        key, _ = self.talk(FakeLLM(text_chunks("b" * 900)), "a" * 900)
+        refused = RuntimeError("This model's maximum context length is 10 tokens")
+        refused.status_code = 400
+        llm = FakeLLM(refused, whole_reply("short"), text_chunks("ok"))
+        with patch.object(agent_runtime, "HISTORY_MAX_CHARS", 3000):
+            _, events = self.talk(llm, "go on", key)
+        self.assertEqual(events[-1]["message"]["content"], "ok")
+        self.assertEqual(len(llm.requests[2]), 2)
+
+    def test_a_long_result_can_be_read_to_the_end(self) -> None:
+        read = json.dumps({"id": "c1", "offset": 48000})
+        find = json.dumps({"id": "c1", "contains": '"BLOB"'})
+        llm = FakeLLM(
+            tool_chunks(("c1", "big", "{}")),
+            tool_chunks(("c2", "read_result", read), ("c3", "read_result", find)),
+            text_chunks("done"),
+        )
+        key, _ = self.talk(llm, "hi")
+        got = self.tool_messages
+        with patch.object(
+            self.store, "load_messages", return_value=self.store.load_messages(key)[3:]
+        ):
+            answers = got(key)
+        self.assertTrue(answers["c2"]["data"]["text"].endswith('x"}}'))
+        self.assertIsNone(answers["c2"]["data"]["next_offset"])
+        self.assertEqual(len(answers["c3"]["data"]["places"]), 1)
+        self.assertIsNone(self.store.load_result("other", "c1"))
+
+    def test_the_last_round_reports_instead_of_giving_up(self) -> None:
+        llm = FakeLLM(
+            tool_chunks(("c1", "echo", "{}")),
+            tool_chunks(("c2", "echo", "{}")),
+            text_chunks("found two things"),
+        )
+        with patch.object(agent_runtime, "AGENT_MAX_TOOL_ROUNDS", 2):
+            _, events = self.talk(llm, "hi")
+        self.assertEqual(events[-1]["message"]["content"], "found two things")
+        self.assertIsNone(llm.tools)
+        self.assertIn("used all tool calls", llm.requests[2][0]["content"])
 
 
 if __name__ == "__main__":

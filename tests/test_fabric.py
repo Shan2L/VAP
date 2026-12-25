@@ -9,6 +9,7 @@ from vap.server import fabric, settings
 
 
 class FabricTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "local POSIX model discovery")
     def test_read_weight_metadata_inside_configured_root(self):
         with TemporaryDirectory() as base:
             root = Path(base) / "weights"

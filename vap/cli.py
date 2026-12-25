@@ -23,6 +23,11 @@ def main(argv: list[str] | None = None) -> None:
 
         raise SystemExit(attribution.main(argv[1:]))
 
+    if argv[:1] == ["probe"]:
+        from .remote import machine
+
+        raise SystemExit(machine.main(argv[1:]))
+
     parser = argparse.ArgumentParser(prog="vap", description="VAP command line tools")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -33,6 +38,9 @@ def main(argv: list[str] | None = None) -> None:
         help="Bind host (default: 0.0.0.0; use 127.0.0.1 for local-only access)",
     )
     start_parser.add_argument("--port", type=int, default=8899)
+    start_parser.add_argument("--tls-cert", help="Certificate chain (PEM)")
+    start_parser.add_argument("--tls-key", help="Private key (PEM)")
+    subparsers.add_parser("password", help="Set the password of the web page")
 
     run_parser = subparsers.add_parser("run", help="Run the VAP workflow")
     run_parser.add_argument("--config", default=str(VAP_CONFIG_PATH))
@@ -53,6 +61,12 @@ def main(argv: list[str] | None = None) -> None:
         add_help=False,
     )
     attribute_parser.add_argument("args", nargs=argparse.REMAINDER)
+
+    subparsers.add_parser(
+        "probe",
+        help="Measure compute, memory and communication of a machine",
+        add_help=False,
+    )
 
     uninstall_parser = subparsers.add_parser(
         "uninstall",
@@ -101,7 +115,16 @@ def main(argv: list[str] | None = None) -> None:
         )
         VAP_CONFIG_PATH.chmod(0o600)
     if args.command == "start":
-        start_server(["--host", args.host, "--port", str(args.port)])
+        options = ["--host", args.host, "--port", str(args.port)]
+        if args.tls_cert:
+            options += ["--tls-cert", args.tls_cert]
+        if args.tls_key:
+            options += ["--tls-key", args.tls_key]
+        start_server(options)
+    elif args.command == "password":
+        from .server import login
+
+        login.prompt()
     elif args.command == "run":
         vap_workflow.run(
             SimpleNamespace(

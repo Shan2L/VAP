@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import ipaddress
 import json
 import socket
@@ -11,6 +10,11 @@ import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
+
+try:
+    import fcntl
+except ImportError:  # Windows only controls; it never runs the probe.
+    fcntl = None
 
 SIOCGIFADDR = 0x8915
 SIOCGIFNETMASK = 0x891B

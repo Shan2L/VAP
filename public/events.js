@@ -107,7 +107,7 @@ const eventBrowser = (() => {
       },
     );
   }
-  function go(next, cite = false) {
+  function go(next) {
     if (state) {
       state.scroll = $("eventList")?.scrollTop;
       if (
@@ -120,7 +120,7 @@ const eventBrowser = (() => {
       if (back.length > 48) back.shift();
     }
     state = next;
-    render(cite);
+    render();
   }
   function previous() {
     if (back.length) {
@@ -132,7 +132,6 @@ const eventBrowser = (() => {
       const r = returnTo;
       returnTo = null;
       if (r.diagnostic) signals.resume(r);
-      else if (chat) openTab(r.tab);
       else restore(r);
     }
   }
@@ -169,10 +168,9 @@ const eventBrowser = (() => {
       if (neighbor) {
         btn.title = brief(neighbor);
         btn.onclick = () =>
-          go({ index: state.index, event_id: neighbor.event_id }, true);
+          go({ index: state.index, event_id: neighbor.event_id });
       }
     }
-    if (chat) return item;
     inspect(item);
     const panel = $("inspect");
     const fields = document.createElement("details");
@@ -202,15 +200,12 @@ const eventBrowser = (() => {
           ][2] !== "comm")
       ) {
         const peers = document.createElement("button");
-        peers.textContent =
-          position.event == null ? "通信偏差" : "跨 Rank 对比";
+        peers.textContent = "跨 Rank 对比";
         peers.onclick = () => kernelGap.open(position.edge, position.event);
         actions.append(peers);
       }
     }
     const attach = $("attach");
-    attach.textContent = "＋ 引用";
-    attach.title = "把当前事件添加到对话";
     actions.append(attach);
     const element = document.createElement("div");
     element.className = "eventInspector";
@@ -267,7 +262,7 @@ const eventBrowser = (() => {
         toggle.id = "pairedKernel";
         toggle.textContent = isPredecessor ? "后续通信 →" : "← 同流前驱";
         toggle.onclick = () =>
-          go({ index: state.index, event_id: pair[1] }, true);
+          go({ index: state.index, event_id: pair[1] });
         element.querySelector(".eventPeers").append(toggle);
       }
     }
@@ -277,7 +272,7 @@ const eventBrowser = (() => {
           const index = tracks().findIndex(
             (row) => row.side === t.side && row.rank === +btn.dataset.rank,
           );
-          if (index >= 0) go({ index, event_id: +btn.dataset.event }, true);
+          if (index >= 0) go({ index, event_id: +btn.dataset.event });
         }),
     );
     if (diagnostic) {
@@ -293,7 +288,7 @@ const eventBrowser = (() => {
     }
     return item;
   }
-  async function render(cite = false) {
+  async function render() {
     const seq = ++serial;
     evidence = [];
     viewDefault = null;
@@ -326,9 +321,7 @@ const eventBrowser = (() => {
           <button class="ml" id="pagePrev">上一页</button><button id="pageNext">下一页</button>
         </div>
       </div>`;
-    $("eventHint").textContent = chat
-      ? "点击事件添加到对话"
-      : "点击事件查看启动关系";
+    $("eventHint").textContent = "点击事件查看启动关系";
     $("allEvents").hidden = !(w || state.search || state.corr != null);
     all.forEach((v, i) =>
       $("eventRank").add(
@@ -366,10 +359,8 @@ const eventBrowser = (() => {
     $("allEvents").onclick = () => go({ index: state.index });
     $("pagePrev").disabled = $("pageNext").disabled = true;
     $("eventScope").textContent = "正在读取源文件，首次访问建立索引…";
-    if (!chat) {
-      $("inspect").textContent = "正在查询事件…";
-      chosen = null;
-    }
+    $("inspect").textContent = "正在查询事件…";
+    chosen = null;
     try {
       const source = {
         run: payload.comparison[t.side].run,
@@ -407,12 +398,10 @@ const eventBrowser = (() => {
       if (!detail) {
         $("eventList").innerHTML =
           '<div class="noMatches">没有匹配的 GPU 事件，请更换 Rank 或调整搜索条件。</div>';
-        if (!chat)
-          $("inspect").textContent = "选中事件后，在这里查看启动关系。";
+        $("inspect").textContent = "选中事件后，在这里查看启动关系。";
         return;
       }
-      const item = drawDetail(detail, t);
-      if (chat && cite) addRef(item);
+      drawDetail(detail, t);
       const visible = [...rows];
       if (!visible.some((e) => e.event_id === detail.gpu.event_id))
         visible.unshift({ ...detail.gpu, pinned: true });
@@ -452,7 +441,7 @@ const eventBrowser = (() => {
         .querySelectorAll("tbody tr")
         .forEach((row) => {
           row.onclick = () =>
-            go({ ...state, event_id: visible[row.dataset.row].event_id }, true);
+            go({ ...state, event_id: visible[row.dataset.row].event_id });
           row.onkeydown = (e) => {
             if (e.key === "Enter") row.click();
           };
@@ -481,7 +470,7 @@ const eventBrowser = (() => {
       if (seq !== serial || tab !== 6) return;
       $("eventScope").textContent = "读取失败";
       $("eventList").textContent = err.message;
-      if (!chat) $("inspect").textContent = "重新分析后再试。";
+      $("inspect").textContent = "重新分析后再试。";
     }
   }
   document.addEventListener("keydown", (e) => {
@@ -490,7 +479,7 @@ const eventBrowser = (() => {
       !D ||
       $("pair").hidden ||
       $("help").open ||
-      $("library").open ||
+      $("importer").open ||
       $("runOptions").open ||
       e.target.matches("input,textarea,select") ||
       e.altKey ||

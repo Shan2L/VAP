@@ -10,8 +10,12 @@ async function launcher(
   tab = new Map(),
   autoConnect = true,
   head = "local",
+  profileConfig = { enable: false },
+  fabric = {},
+  browser = new Map(),
 ) {
-  const events = {};
+  const events = {},
+    bodies = [];
   const elements = new Map(),
     requests = [];
   const el = (id) => {
@@ -71,15 +75,17 @@ async function launcher(
       "--max-concurrency": 4,
       "--num-prompts": 16,
     },
-    profiler_cfg: { enable: false },
+    profiler_cfg: profileConfig,
     run_name: "test",
+    host: head,
   };
   const fetch = async (url, params) => {
     requests.push(url);
     const body = params.body && JSON.parse(params.body);
+    if (body) bodies.push(body);
     const data = {
       "/api/config": { config },
-      "/api/fabric": { head, roots: ["/models"] },
+      "/api/fabric": { machines: ["cse-ai-6", "cse-ai-8"], roots: ["/models"], ...fabric },
       "/api/run/status": { running: false },
       "/api/fabric/discover":
         body?.kind === "gpu"
@@ -112,6 +118,8 @@ async function launcher(
   );
   runInNewContext(script, {
     document,
+    machineTestView: { update() {} },
+    serverView: { update() {} },
     location: {
       search: "",
       port: "18998",
@@ -128,6 +136,10 @@ async function launcher(
       setItem: (key, value) => tab.set(key, value),
       removeItem: (key) => tab.delete(key),
     },
+    localStorage: {
+      getItem: (key) => browser.get(key) ?? null,
+      setItem: (key, value) => browser.set(key, value),
+    },
     ResizeObserver: class {
       observe() {}
     },
@@ -140,12 +152,12 @@ async function launcher(
     },
   });
   await tick();
-  if (!autoConnect) return { el, requests, events };
+  if (!autoConnect) return { el, requests, events, bodies };
   await el("connect").onclick();
   await tick();
   assert.match(el("model").innerHTML, /M802/);
   assert.equal(el("prepare").disabled, false);
-  return { el, requests, events };
+  return { el, requests, events, bodies };
 }
 
 test("benchmark typing keeps discovery DOM stable and coalesces plan and undo", async () => {
@@ -156,17 +168,17 @@ test("benchmark typing keeps discovery DOM stable and coalesces plan and undo", 
     ["model", "gpus", "tp", "pp", "dp"].map((id) => el(id).writes);
   const initial = writes();
   for (const [id, value] of Object.entries(edits)) {
-    const steps = el("steps").writes;
+    const steps = el("notice").writes;
     for (let n = 0; n <= value.length; n++) {
       el(id).value = value.slice(0, n);
       el(id).oninput();
       assert.equal(el("prepare").disabled, n === 0);
     }
-    assert.equal(el("steps").writes, steps);
+    assert.equal(el("notice").writes, steps);
     el(id).onblur();
-    assert.equal(el("steps").writes, steps + 1);
+    assert.equal(el("notice").writes, steps + 1);
   }
-  assert.match(el("checks").innerHTML, /1280 \/ 4096/);
+  assert.equal(el("notice").innerHTML, "");
   assert.equal(requests.length, count);
   assert.deepEqual(writes(), initial);
   el("undo").onclick();
@@ -194,14 +206,14 @@ test("idle validation updates, and undo cancels a pending edit", async () => {
   el("input").oninput();
   assert.equal(el("prepare").disabled, true);
   pending();
-  assert.match(el("checks").innerHTML, /超过最大上下文/);
+  assert.match(el("notice").innerHTML, /超过最大上下文/);
   el("input").value = "512";
   el("input").oninput();
   assert.equal(el("prepare").disabled, false);
   el("undo").onclick();
   assert.equal(pending, null);
   assert.equal(el("input").value, 256);
-  assert.match(el("checks").innerHTML, /384 \/ 4096/);
+  assert.equal(el("notice").innerHTML, "");
 });
 
 test("returning to the launcher restores the tab draft without probing again", async () => {
@@ -233,24 +245,56 @@ test("returning to the launcher restores the tab draft without probing again", a
   assert.equal(reset.el("cc").value, 4);
   assert.equal(reset.el("prepare").disabled, true);
 });
-test("switching machines cannot restore an out-of-date snapshot", async () => {
-  const tab = new Map();
-  const first = await launcher(undefined, tab);
-  first.el("manyHosts").onclick();
+test("a machine chosen on the page stays connected across pages and tabs", async () => {
+  const tab = new Map(),
+    browser = new Map();
+  // The configuration on disk names no machine.
+  const open = (session, clock) =>
+    launcher(clock, session, false, "", undefined, undefined, browser);
+  const first = await open(tab);
+  assert.ok(!first.requests.includes("/api/fabric/discover"));
+  first.el("host").value = "cse-ai-8";
+  await first.el("connect").onclick();
+  await tick();
   first.events.pagehide();
-  const second = await launcher(undefined, tab, false);
-  assert.equal(second.el("cluster").hidden, false);
-  assert.equal(second.el("prepare").disabled, true);
-  assert.equal(second.el("connect").disabled, true);
+  const back = await open(tab);
+  assert.equal(back.el("host").value, "cse-ai-8");
+  assert.equal(back.el("inventory").hidden, false);
+  assert.ok(!back.requests.includes("/api/fabric/discover"));
+
+  const draft = JSON.parse(tab.get("vap.launch.v1"));
+  draft.detected.stamp -= 120000;
+  const late = await open(new Map([["vap.launch.v1", JSON.stringify(draft)]]));
+  assert.equal(late.el("inventory").hidden, false);
+  assert.equal(late.bodies.filter((b) => b.kind === "gpu").length, 1);
+
+  const other = await open(new Map());
+  await tick();
+  assert.equal(other.el("host").value, "cse-ai-8");
+  assert.equal(other.el("inventory").hidden, false);
 });
 
-test("head edits isolate the running service until a verified switch", async () => {
-  const { el, events, requests } = await launcher(
-    undefined,
-    new Map(),
-    true,
-    "cse-ai-8",
-  );
+test("a stale cluster or clock probe draft cannot restore a connected snapshot", async () => {
+  for (const field of ["distributed_cfg", "clock_probe_cfg"]) {
+    const tab = new Map();
+    const first = await launcher(undefined, tab);
+    assert.equal(first.el("manyHosts").hidden, true);
+    assert.equal(first.el("manyHosts").disabled, true);
+    first.events.pagehide();
+    const draft = JSON.parse(tab.get("vap.launch.v1"));
+    const cfg = draft.plan.config;
+    if (field === "distributed_cfg") cfg.distributed_cfg.enable = true;
+    else cfg.clock_probe_cfg.enabled = true;
+    tab.set("vap.launch.v1", JSON.stringify(draft));
+    const second = await launcher(undefined, tab, false);
+    assert.equal(second.el("prepare").disabled, true);
+    assert.equal(second.el("manyHosts").hidden, true);
+    assert.ok(!second.requests.includes("/api/fabric/discover"));
+  }
+});
+
+test("another machine is used on this page only after connecting to it", async () => {
+  const { el, bodies, requests } = await launcher(undefined, new Map(), true, "cse-ai-8");
   const count = requests.length;
   const host = el("host");
   const type = (value) => {
@@ -259,9 +303,12 @@ test("head edits isolate the running service until a verified switch", async () 
   };
   type("cse-ai-17 & whoami");
   await el("connect").onclick();
-  assert.equal(events.destination, undefined);
   type("cse-ai-17");
   assert.equal(el("headChange").hidden, false);
+  // The connected machine stays on the page until the other one answers.
+  assert.equal(el("idle").hidden, true);
+  assert.equal(el("inventory").hidden, false);
+  assert.match(el("hostInfo").textContent, /仍连着 cse-ai-8/);
   assert.equal(el("prepare").disabled, true);
   await el("prepare").onclick();
   el("scan").onclick();
@@ -270,11 +317,83 @@ test("head edits isolate the running service until a verified switch", async () 
   assert.equal(host.value, "cse-ai-8");
   assert.equal(el("prepare").disabled, false);
   assert.equal(el("headChange").hidden, true);
+  type("");
+  assert.equal(el("headChange").hidden, true);
+  assert.equal(el("inventory").hidden, false);
+  host.onblur();
+  assert.equal(host.value, "cse-ai-8");
   type(" CSE-AI-17.amd.com. ");
-  host.onkeydown({ key: "Enter" });
-  assert.equal(
-    events.destination,
-    "http://localhost:18990/?target=cse-ai-17.amd.com",
-  );
-  assert.equal(requests.length, count);
+  await el("connect").onclick();
+  await tick();
+  assert.equal(host.value, "cse-ai-17");
+  assert.deepEqual(bodies.at(-1).nodes, ["cse-ai-17"]);
+  assert.equal(el("mode").textContent, "cse-ai-17");
+  assert.equal(el("prepare").disabled, false);
+  // The first undo only takes back the automatic GPU selection.
+  el("undo").onclick();
+  el("undo").onclick();
+  assert.equal(host.value, "cse-ai-8");
+  assert.equal(el("prepare").disabled, true);
+});
+
+test("nothing is probed or enabled before a machine is chosen", async () => {
+  const { el, requests } = await launcher(undefined, new Map(), false, "");
+  assert.equal(el("host").value, "");
+  assert.match(el("headOptions").innerHTML, /cse-ai-8/);
+  assert.equal(el("prepare").disabled, true);
+  assert.equal(el("parameterTab").disabled, true);
+  await el("connect").onclick();
+  assert.ok(!requests.includes("/api/fabric/discover"));
+  el("host").value = "cse-ai-8";
+  el("host").oninput();
+  assert.equal(el("connect").textContent, "预连接并检测");
+  assert.equal(el("headChange").hidden, true);
+  assert.equal(el("idle").hidden, false);
+  await el("connect").onclick();
+  await tick();
+  assert.equal(el("parameterTab").disabled, false);
+  assert.equal(el("prepare").disabled, false);
+});
+
+test("capture targets preserve manual windows and keep the timed load intact", async () => {
+  const tab = new Map();
+  const { el, events } = await launcher(undefined, tab);
+  el("drawer").showModal = el("drawer").close = () => {};
+  for (const id of ["delay", "iters", "samples", "mixedRate"])
+    el(id).checkValidity = () => true;
+  el("capture").onclick();
+  function select(mode) {
+    el("captureMode").value = mode;
+    el("captureMode").onchange();
+  }
+  el("delay").value = "8";
+  el("iters").value = "30";
+  select("full");
+  assert.equal(el("iters").disabled, true);
+  assert.equal(+el("iters").value, 0);
+  select("manual");
+  assert.equal(el("delay").value, "8");
+  select("decode");
+  assert.ok(+el("delay").value > 0);
+  select("mixed");
+  assert.equal(el("rateField").hidden, false);
+  select("prefill");
+  assert.equal(el("rateField").hidden, true);
+  assert.equal(el("delay").disabled, true);
+  assert.equal(+el("delay").value, 0);
+  el("save").onclick();
+  assert.match(el("capture").textContent, /Prefill/);
+  events.pagehide();
+  const { config } = JSON.parse(tab.get("vap.launch.v1")).plan;
+  assert.equal(config.profiler_cfg.capture_mode, "prefill");
+  assert.equal(config.profiler_cfg.enable, true);
+  assert.equal(config.vllm_bench_cfg["--random-output-len"], 128);
+  assert.equal(config.vllm_bench_cfg["--request-rate"], undefined);
+});
+
+test("legacy profile defaults match the server and explicit false is respected", async () => {
+  const { el } = await launcher(undefined, new Map(), true, "local", { profiler: "torch" });
+  assert.match(el("capture").textContent, /手动/);
+  const disabled = await launcher();
+  assert.match(disabled.el("profSub").textContent, /仅运行基准计时/);
 });

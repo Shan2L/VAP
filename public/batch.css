@@ -1,0 +1,841 @@
+/* Collection page. One thing at a time: choose layouts, or look at the list. */
+html:has(.batchPage) {
+  height: 100%;
+}
+.batchPage {
+  --bad: #ffab9d;
+  --rule: #1f2e42;
+  --deep: #0c1726;
+  --text: #dbe6f3;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.batchPage main {
+  flex: 1;
+  min-height: 0;
+  width: var(--vap-width);
+  margin: 0 auto;
+  padding-bottom: calc(var(--vap-reserved, 36px) + 20px);
+  display: flex;
+  flex-direction: column;
+}
+.batchPage main > .bar {
+  flex: none;
+  min-height: 104px;
+}
+.batchPage :is(button, .btn, h1, h2, th, td, small, summary) {
+  white-space: nowrap;
+}
+.batchPage [hidden] {
+  display: none !important;
+}
+.batchPage .dim {
+  color: var(--vap-dim);
+}
+.batchPage :is(.n, #message.bad) {
+  color: var(--bad);
+}
+
+/* --- head --- */
+.names {
+  flex: 1;
+  min-width: 0;
+}
+.batchPage .names .line {
+  gap: 16px;
+}
+.batchPage .names #title,
+.batchPage .names #name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 24px/1.3 var(--vap-sans);
+  letter-spacing: 0;
+}
+.batchPage .names #name {
+  width: min(560px, 100%);
+  min-height: 0;
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1px solid #39506c;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--vap-text);
+}
+.batchPage .names #name:focus {
+  border-color: var(--vap-accent);
+}
+.under {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 7px;
+  color: var(--vap-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#about {
+  display: flex;
+  gap: 18px;
+}
+#message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.batchPage .link {
+  min-height: 0;
+  padding: 0;
+  color: #9fc3e6;
+  font-size: 13px;
+  font-weight: 400;
+}
+.batchPage .link:hover {
+  background: none;
+  color: #e3f1ff;
+}
+.batchPage .actions {
+  gap: 10px;
+}
+.batchPage .actions :is(button, .btn, summary) {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--vap-edge);
+  border-radius: 7px;
+  background: var(--vap-control);
+  box-shadow: none;
+  font-weight: 450;
+}
+.batchPage :is(.actions .primary, #fill) {
+  min-height: 36px;
+  padding: 0 22px;
+  border-color: transparent;
+  background: var(--vap-accent);
+  color: #062c2a;
+  font-weight: 600;
+}
+.batchPage :is(.actions .primary, #fill):hover:not(:disabled) {
+  background: #8cf0da;
+}
+.batchPage :is(.actions .primary, #fill):disabled {
+  background: #1c2c41;
+  color: #7389a6;
+  opacity: 1;
+}
+.batchPage details {
+  position: relative;
+}
+.batchPage .viewSwitch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--vap-border);
+  border-radius: 8px;
+  background: var(--vap-well);
+}
+.batchPage .viewSwitch > :is(a, span) {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--vap-dim);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.15s, background 0.15s;
+}
+.batchPage .viewSwitch > a:hover {
+  color: var(--vap-text);
+}
+.batchPage .viewSwitch > a.dim {
+  opacity: 0.65;
+}
+.batchPage .viewSwitch > [aria-current="page"] {
+  background: rgba(24, 62, 69, 0.85);
+  box-shadow: inset 0 1px 0 rgba(147, 239, 217, 0.18);
+  color: #a8f9e6;
+}
+.batchPage summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+.batchPage details > div {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  min-width: 158px;
+  padding: 6px;
+  border: 1px solid var(--vap-edge);
+  border-radius: 9px;
+  background: #15233a;
+  box-shadow: 0 14px 34px #03081299;
+}
+.batchPage :is(#menu, #offer) > div button {
+  justify-content: flex-start;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  font-weight: 400;
+}
+.batchPage :is(#menu, #offer) > div button:hover {
+  background: #20344f;
+}
+
+/* --- sheets --- */
+#sheet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.batchPage #sheet > section {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 32px 26px;
+}
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 32px;
+}
+.batchPage .head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.batchPage .head > .ml {
+  margin-left: auto;
+}
+.head small {
+  color: var(--vap-dim);
+  font-size: 13px;
+}
+.head #note {
+  font-size: 13px;
+}
+#control {
+  display: flex;
+  gap: 24px;
+}
+.head summary {
+  color: #9fc3e6;
+  font-size: 13px;
+}
+.head summary:hover {
+  color: #e3f1ff;
+}
+.tabs {
+  display: inline-flex;
+  gap: 24px;
+}
+.batchPage .tabs button {
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--vap-dim);
+  font-size: 14px;
+  font-weight: 400;
+}
+.batchPage .tabs button:hover {
+  color: var(--vap-text);
+}
+.batchPage .tabs button[aria-pressed="true"] {
+  border-color: var(--vap-accent);
+  color: var(--vap-text);
+  font-weight: 550;
+}
+
+/* --- choosing layouts: a label on the left, everything else on one grid --- */
+#choices {
+  margin-top: 16px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.choice {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  padding: 15px 0;
+  border-top: 1px solid var(--rule);
+}
+.choice.more {
+  padding-top: 0;
+  border-top: 0;
+}
+.choice > :first-child {
+  align-self: start;
+  justify-content: flex-start;
+  min-height: 24px;
+  padding: 0;
+  color: #93a8c2;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 24px;
+}
+.choice > button:first-child:hover {
+  background: none;
+  color: var(--vap-text);
+}
+.choice > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px 8px;
+  align-items: center;
+  min-height: 24px;
+}
+.choice.tight > div,
+#settings > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 30px;
+}
+.choice > div > .dim {
+  grid-column: 1/-1;
+}
+.batchPage :is(.tick, .choice label) {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.batchPage .tick {
+  cursor: pointer;
+}
+.batchPage .tick:hover {
+  color: #fff;
+}
+.batchPage .tick.dim {
+  color: #6f849f;
+}
+.batchPage .choice input:not([type="checkbox"]) {
+  width: 58px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font: 14px var(--vap-sans);
+  font-variant-numeric: tabular-nums;
+}
+.batchPage #settings #loads {
+  width: 120px;
+}
+#settings {
+  flex: none;
+}
+.batchPage :is(#settings, #own) > :first-child {
+  line-height: 32px;
+}
+.tail {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+}
+#sum {
+  color: var(--vap-dim);
+}
+
+/* --- the list --- */
+.gauge {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin-top: 16px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.gauge i {
+  background: #2a3b53;
+}
+.gauge .done {
+  background: var(--vap-accent);
+}
+.gauge .failed {
+  background: #d98378;
+}
+.gauge .running {
+  background: #7fb2f0;
+}
+.frame {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#work .frame {
+  margin-top: 14px;
+}
+.batchPage #work .frame small {
+  color: #7389a6;
+  font-size: 14px;
+}
+.frame table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.frame :is(th, td) {
+  height: 46px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: right;
+}
+.frame thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 38px;
+  background: #121f31;
+  color: #8ea4bf;
+  font-size: 13px;
+}
+.frame tbody tr:hover > * {
+  background-color: #14243799;
+}
+.frame :is(th, td).l,
+#work :is(th, td):is(:first-child, :nth-child(2), :nth-child(3)) {
+  text-align: left;
+}
+#work :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 44px;
+  padding-left: 8px;
+  background: #0e1828;
+  color: #7389a6;
+}
+#work thead th:first-child,
+#work thead th:last-child {
+  z-index: 3;
+  background: #121f31;
+}
+#work :is(th, td):last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: #0e1828;
+  box-shadow: -8px 0 14px -8px rgba(2, 6, 15, 0.65);
+}
+#work tbody tr:hover > :is(:first-child, :last-child) {
+  background: #142437;
+}
+#work tbody th {
+  color: #f0f6fd;
+  font-weight: 550;
+}
+.frame thead button {
+  min-height: 18px;
+  margin-left: 3px;
+  padding: 0 2px;
+}
+.frame thead svg {
+  width: 10px;
+  height: 10px;
+}
+.frame td.same {
+  color: #7389a6;
+}
+.frame td.top {
+  color: var(--vap-accent);
+  font-weight: 600;
+}
+.batchPage #work .empty td {
+  height: 120px;
+  border: 0;
+  color: var(--vap-dim);
+  text-align: center;
+}
+.state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 260px;
+}
+.state .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  cursor: pointer;
+}
+.state.open {
+  align-items: flex-start;
+  padding: 12px 0;
+}
+.state.open .n {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.state .fine {
+  color: var(--vap-dim);
+}
+.state .fine svg {
+  display: none;
+}
+.tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #a9bdd6;
+  font-size: 13px;
+}
+.tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tag.y {
+  color: #7fdcc8;
+}
+.tag.w {
+  color: #f0c48a;
+}
+.tag.b {
+  color: var(--bad);
+}
+.tag.live::before {
+  animation: live 1.4s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.25;
+  }
+}
+/* Values read as text until one is about to be changed. */
+.batchPage #work .frame :is(input:not([type="checkbox"]), select) {
+  width: 104px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  font: 14px var(--vap-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.batchPage #work .frame :is(input:not([type="checkbox"]), select):is(:hover, :focus),
+.batchPage #work .frame tr:hover :is(input:not([type="checkbox"]), select) {
+  border-color: #38506d;
+  background-color: var(--vap-field);
+}
+.batchPage #work .frame input.repeat {
+  width: 52px;
+}
+.batchPage #work .frame td:has(> :is(input:not([type="checkbox"]), select)) {
+  padding-right: 4px;
+}
+.batchPage select {
+  appearance: none;
+  padding-right: 28px;
+  background: var(--vap-field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%2393aac6' stroke-width='1.6'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+}
+.batchPage #work .frame select {
+  padding-right: 24px;
+}
+.batchPage ::placeholder {
+  color: #7389a6;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.batchPage .tools button {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #7f95b1;
+}
+.batchPage .tools button:hover {
+  background: #20344f;
+  color: #e3f1ff;
+}
+.tools svg {
+  width: 15px;
+  height: 15px;
+}
+.batchPage .tools .btn {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #9fc3e6;
+  font-size: 14px;
+  font-weight: 400;
+}
+.batchPage .tools .btn:hover {
+  color: #e3f1ff;
+}
+.batchPage .tools .btn.far {
+  color: #f0c48a;
+}
+/* Only wanted for comparing two traces. */
+.batchPage #done .tools label {
+  margin-right: 8px;
+  opacity: 0;
+}
+.batchPage #done tr:hover .tools label,
+.batchPage #done .tools label:is(:focus-within, :has(:checked)) {
+  opacity: 1;
+}
+
+.batchPage input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  vertical-align: middle;
+  border: 1px solid #4a6585;
+  border-radius: 5px;
+  background: #0b1421;
+  cursor: pointer;
+}
+.batchPage input[type="checkbox"]:checked {
+  border-color: #6be1c8;
+  background: #1f6f66
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='9' fill='none' stroke='%23eafffa' stroke-width='2'%3E%3Cpath d='m1 4.500 3 3 6-6.500'/%3E%3C/svg%3E")
+    no-repeat center;
+}
+.batchPage .frame :is(th, td) label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* --- dialogs --- */
+.batchPage dialog {
+  width: min(900px, 94vw);
+  max-height: 90vh;
+  padding: 0 22px 18px;
+  color: var(--vap-text);
+  background: linear-gradient(150deg, #15233a, #0e1828 70%);
+  border: 1px solid var(--vap-edge);
+}
+.batchPage dialog .inset input {
+  width: 250px;
+  min-height: 34px;
+  padding-left: 36px;
+}
+#records .frame {
+  max-height: 56vh;
+}
+#found tr {
+  cursor: pointer;
+}
+.batchPage #text {
+  display: block;
+  width: 100%;
+  height: min(400px, 46vh);
+  resize: none;
+  font: 12px/1.55 var(--vap-mono);
+}
+#pack.drag #text {
+  border: 1px dashed var(--vap-accent);
+}
+#packSay {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--vap-dim);
+  max-height: 110px;
+  overflow: auto;
+}
+.batchPage #opts {
+  width: min(1080px, 95vw);
+  height: min(780px, 90vh);
+  overflow: hidden;
+  flex-direction: column;
+}
+#opts[open] {
+  display: flex;
+}
+.split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  border: 1px solid var(--vap-edge);
+  border-radius: 9px;
+  background: var(--deep);
+  overflow: hidden;
+}
+#groups {
+  overflow: auto;
+  padding: 8px;
+  border-right: 1px solid var(--rule);
+  scrollbar-width: thin;
+}
+.batchPage #groups button {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  background: none;
+  box-shadow: none;
+  color: var(--vap-dim);
+}
+.batchPage #groups button:hover {
+  color: var(--vap-text);
+  background: #16273c;
+}
+.batchPage #groups button[aria-pressed="true"] {
+  background: #17363f;
+  border-color: #35666e;
+  color: #b5fff2;
+}
+#groups i {
+  font-style: normal;
+  margin-left: auto;
+  opacity: 0.75;
+}
+#list {
+  overflow: auto;
+  padding: 2px 18px 12px;
+  scrollbar-width: thin;
+}
+.opt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 230px 44px;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid #1d2d41;
+}
+.opt code {
+  font: 500 13px var(--vap-mono);
+}
+.opt.on code {
+  color: var(--vap-accent);
+}
+.batchPage .opt p {
+  margin: 3px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.batchPage .opt :is(input, select) {
+  width: 100%;
+  min-height: 34px;
+}
+.wait {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  height: 100%;
+  min-height: 220px;
+  text-align: center;
+  color: var(--vap-dim);
+}
+.wait::before {
+  content: "";
+  width: 26px;
+  height: 26px;
+  border: 2px solid #2d4560;
+  border-top-color: var(--vap-accent);
+  border-radius: 50%;
+  animation: turn 0.9s linear infinite;
+}
+.wait.stuck::before {
+  display: none;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+@media (max-height: 820px) {
+  .batchPage main > .bar {
+    min-height: 84px;
+  }
+  .batchPage #sheet > section {
+    padding-block: 18px 18px;
+  }
+  .choice {
+    padding-block: 10px;
+  }
+  .choice.more {
+    padding-top: 0;
+  }
+  .choice > div {
+    row-gap: 8px;
+  }
+  .tail {
+    padding-top: 14px;
+  }
+  .frame :is(th, td) {
+    height: 41px;
+  }
+}
+@media (max-width: 900px) {
+  .batchPage {
+    height: auto;
+    min-height: 100vh;
+    overflow: auto;
+  }
+  .batchPage main > .bar,
+  .head {
+    flex-wrap: wrap;
+  }
+  .split {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+  .opt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .batchPage *,
+  .batchPage *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

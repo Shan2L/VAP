@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -10,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from vap.remote import ssh
 from vap.runtime_paths import APP_DIR
 from vap.server import settings
 
@@ -74,7 +76,7 @@ def get_run_state_snapshot() -> dict[str, Any]:
             "exit_code": settings.RUN_STATE["exit_code"],
             "started_at": settings.RUN_STATE["started_at"],
             "ended_at": settings.RUN_STATE["ended_at"],
-            "run_dir": str(run_dir) if run_dir else None,
+            "run_dir": Path(run_dir).as_posix() if run_dir else None,
             "config_path": (
                 str(settings.RUN_STATE["config_path"])
                 if settings.RUN_STATE["config_path"]
@@ -82,6 +84,7 @@ def get_run_state_snapshot() -> dict[str, Any]:
             ),
             "output": settings.RUN_STATE["output"],
             "stop_requested": settings.RUN_STATE["stop_requested"],
+            "host": settings.RUN_STATE["host"],
             "has_process": process is not None,
         }
 
@@ -182,6 +185,83 @@ def force_kill_process_group_later(
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _run_host(config_path: Path) -> str | None:
+    try:
+        return json.loads(config_path.read_text(encoding="utf-8")).get("host")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _start_follower(arguments: list[str]) -> subprocess.Popen[str]:
+    """Start a process that only follows a run on another machine.
+
+    It ends with this server; the run itself continues and is resumed later.
+    """
+    options: dict[str, Any] = {"start_new_session": True}
+    if os.name == "nt":
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    process = subprocess.Popen(
+        [sys.executable, "-m", "vap.main", *arguments],
+        cwd=str(APP_DIR),
+        env={**os.environ, "VAP_FOLLOW_PARENT": "1", "PYTHONUTF8": "1"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        **options,
+    )
+    _tell(process, ssh.passwords)
+    return process
+
+
+def _tell(process: subprocess.Popen[str], passwords: dict[str, str]) -> None:
+    # Not through the environment, which other programs of the user can read.
+    with contextlib.suppress(OSError):
+        process.stdin.write(json.dumps(passwords) + "\n")
+        process.stdin.flush()
+
+
+def share_password(host: str) -> None:
+    """Let the run that is waiting for this machine go on."""
+    with settings.RUN_LOCK:
+        process = settings.RUN_STATE["process"]
+        waiting = settings.RUN_STATE["running"] and settings.RUN_STATE["host"] == host
+    if waiting and process and host in ssh.passwords:
+        _tell(process, {host: ssh.passwords[host]})
+
+
+def resume_remote_run() -> bool:
+    """Follow the run that was active when the previous server stopped."""
+    records = sorted(settings.LOGS_DIR.glob("*/remote.json"))
+    if not records:
+        return False
+    run_dir = records[-1].parent
+    process = _start_follower(["resume", str(run_dir)])
+    with settings.RUN_LOCK:
+        settings.RUN_STATE.update(
+            {
+                "process": process,
+                "pid": process.pid,
+                "running": True,
+                "exit_code": None,
+                "started_at": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(run_dir.stat().st_ctime)
+                ),
+                "ended_at": None,
+                "run_dir": run_dir,
+                "config_path": run_dir / "config.json",
+                "host": _run_host(run_dir / "config.json"),
+                "output": "--- Following the run again ---\n",
+                "stop_requested": (run_dir / "stop").exists(),
+            }
+        )
+    threading.Thread(target=monitor_run_process, args=(process,), daemon=True).start()
+    return True
+
+
 def start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
     if not settings.RUN_START_LOCK.acquire(blocking=False):
         raise RuntimeError("VAP is already starting")
@@ -215,6 +295,13 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
     from vap.server.artifacts import resolve_config_path
 
     run_config_path = (config_path or resolve_config_path(None)).resolve()
+    host = _run_host(run_config_path)
+    if not host and os.name == "nt":
+        raise RuntimeError("请先选择运行实验的 Linux 机器")
+    from vap.server import machine_test
+
+    if machine_test.running_on(host):
+        raise RuntimeError("这台机器正在做机器测试，请等它结束再启动实验")
     settings.LOGS_DIR.mkdir(exist_ok=True)
     run_name = new_web_run_name(str(run_config_path))
     with settings.RUN_LOCK:
@@ -233,31 +320,37 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
                 "ended_at": None,
                 "run_dir": settings.LOGS_DIR / run_name,
                 "config_path": run_config_path,
+                "host": host,
                 "output": "--- VAP is starting ---\n",
                 "stop_requested": False,
             }
         )
     try:
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "vap.main",
-                "run",
-                "--config",
-                str(run_config_path),
-                "--web-run-name",
-                run_name,
-                "--visualization-host",
-                settings.SERVER_BIND_HOST,
-            ],
-            cwd=str(APP_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            start_new_session=True,
-        )
+        if host:
+            process = _start_follower(
+                ["run", "--config", str(run_config_path), "--web-run-name", run_name]
+            )
+        else:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "vap.main",
+                    "run",
+                    "--config",
+                    str(run_config_path),
+                    "--web-run-name",
+                    run_name,
+                    "--visualization-host",
+                    settings.SERVER_BIND_HOST,
+                ],
+                cwd=str(APP_DIR),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
     except Exception:
         clear_active_run_record()
         with settings.RUN_LOCK:
@@ -283,7 +376,8 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
                     + f"--- VAP started (pid {process.pid}) ---\n",
                 }
             )
-            persist_active_run_locked()
+            if not host:
+                persist_active_run_locked()
             stop_requested = settings.RUN_STATE["stop_requested"]
     except Exception:
         stop_process_group_sync(process)
@@ -307,10 +401,22 @@ def _start_vap_run(config_path: Path | None = None) -> dict[str, Any]:
         daemon=True,
     )
     thread.start()
-    if stop_requested:
+    if stop_requested and host:
+        _ask_to_stop()
+    elif stop_requested:
         terminate_run_process(process)
         force_kill_process_group_later(process, timeout_sec=STOP_CLEANUP_GRACE_SEC)
     return get_run_state_snapshot()
+
+
+def _ask_to_stop() -> None:
+    run_dir = Path(settings.RUN_STATE["run_dir"])
+    # The follower may not have created its directory yet.
+    for _ in range(50):
+        if run_dir.is_dir():
+            (run_dir / "stop").touch()
+            return
+        time.sleep(0.1)
 
 
 def process_cmdline(pid: int) -> str:
@@ -457,6 +563,8 @@ def cleanup_active_run_on_server_exit(
             and process.poll() is None
         )
         is_starting = settings.RUN_STATE["running"] and process is None
+        if settings.RUN_STATE["host"]:
+            return
         if is_running or is_starting:
             settings.RUN_STATE["stop_requested"] = True
             settings.RUN_STATE[
@@ -508,6 +616,12 @@ def stop_vap_run() -> dict[str, Any]:
     if is_starting:
         return {
             "message": "Stop requested. VAP will be terminated as soon as it starts.",
+            **get_run_state_snapshot(),
+        }
+    if send_signal and settings.RUN_STATE["host"]:
+        _ask_to_stop()
+        return {
+            "message": "正在停止实验并删除远端容器",
             **get_run_state_snapshot(),
         }
     if send_signal and process is not None:

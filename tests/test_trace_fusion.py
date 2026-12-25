@@ -278,6 +278,12 @@ class TraceFusionTests(unittest.TestCase):
                 rank_trace(),
             )
 
+    def test_replicas_that_all_count_from_zero_get_their_own_ranks(self) -> None:
+        name = "dp3_pp0_tp1_dcp0_ep3_rank1.123.pt.trace.json.gz"
+        self.assertEqual(trace_rank(name, 2), 7)
+        # Already counted over the whole run.
+        self.assertEqual(trace_rank(name.replace("rank1", "rank7"), 2), 7)
+
     def test_trace_rank_uses_vllm_worker_suffix(self) -> None:
         self.assertEqual(
             trace_rank("dp0_pp0_tp1_dcp0_ep0_rank7.123.pt.trace.json.gz"),

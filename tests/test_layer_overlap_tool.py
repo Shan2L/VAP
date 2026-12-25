@@ -58,6 +58,18 @@ class LayerOverlapToolTests(unittest.TestCase):
         write_traces(run_dir / "vllm-profile", traces)
         return run_dir
 
+    def test_single_workspace_distinguishes_raw_markers_and_complete_steps(self):
+        self.make_run("old_trace", 2)
+        args = {"run_dir": "old_trace", "workspace": True}
+        for cached in (False, True):
+            payload, _ = server.analyze_run(args)
+            self.assertEqual(payload["cached"], cached)
+            pair = payload["comparison"]
+            summary = pair["b"]["phase_coverage"]
+            self.assertEqual(summary["ranges"]["decode"], [3, 3])
+            self.assertEqual(summary["ranges"]["prefill"], [0, 0])
+            self.assertEqual(pair["phases"]["decode"]["steps"]["b"], 2)
+
     def test_reports_every_layer_with_layer_count_from_model_config(self) -> None:
         self.make_run("run_tp2", 2)
 
@@ -85,6 +97,17 @@ class LayerOverlapToolTests(unittest.TestCase):
             "/api/attribution/file?run_dir=run_tp2&name=attribution_report.md",
         )
         self.assertTrue(server.analyze_layer_overlap({"run_dir": "run_tp2"})["cached"])
+
+    def test_analysis_is_told_how_the_experts_exchange_data(self) -> None:
+        run = self.make_run("moe", 2)
+        (run / "vllm_deploy.log").write_text(
+            "INFO Using AgRsAll2AllManager all2all manager.\n"
+        )
+        with patch.object(
+            server.ta, "analyze", side_effect=attribution.analyze
+        ) as analyze:
+            server.run_attribution(run, {})
+        self.assertEqual(analyze.call_args.kwargs["manager"], "AgRsAll2AllManager")
 
     def test_missing_rank_invalidates_cached_and_fresh_reports(self) -> None:
         run = self.make_run("partial", 4)
@@ -277,12 +300,18 @@ class LayerOverlapToolTests(unittest.TestCase):
         self.assertEqual(
             report, (run_dir / "attribution" / "attribution_report.md").resolve()
         )
-        (run_dir / "attribution" / "link.md").symlink_to(run_dir / "config.json")
+        has_link = False
+        try:
+            (run_dir / "attribution" / "link.md").symlink_to(run_dir / "config.json")
+            has_link = True
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
         for name in (
             "../config.json",
             "notes.py",
             ".hidden.md",
-            "link.md",
+            *(("link.md",) if has_link else ()),
             "missing.md",
             None,
         ):

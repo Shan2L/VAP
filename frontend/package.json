@@ -3,18 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit",
-    "build": "npm run check && node build.mjs",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
-  },
-  "dependencies": {
-    "react": "19.2.5",
-    "react-dom": "19.2.5"
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
-    "@types/react": "19.2.17",
-    "@types/react-dom": "19.2.3",
+    "acorn": "^8.19.2",
     "esbuild": "0.28.0",
-    "typescript": "6.0.3"
+    "three": "0.188.0"
   }
 }

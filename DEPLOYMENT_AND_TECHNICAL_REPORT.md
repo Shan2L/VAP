@@ -44,15 +44,14 @@ flowchart LR
 
 Core components:
 
-- `vap/cli.py`: Provides the `vap start/run/clean/uninstall` commands.
-- `vap/server/`: Implements the local HTTP control service, Web UI, authentication, run status management, and Agent tool registration.
-- `public/index.html`: Provides configuration editing and validation, run controls, logs, and visualization entry points.
-- `vap/config.py`: Defines strict Pydantic configuration models.
-- `vap/validation.py`: Validates ports, parameters, security boundaries, and compatibility.
-- `vap/main.py`: Implements the Docker, vLLM, benchmark, profiler, and visualization workflow.
-- `vap/postprocess/fuse.py`: Merges multi-rank PyTorch traces.
-- `vap/agent/`: Implements the optional LLM Agent and approval tools.
-- `skills/TorchProfilerTraceSkill/`: Provides trace analysis capabilities based on Perfetto SQL.
+- `vap/cli.py`: Provides the `vap start/password/run/clean/probe/attribute/scaling/uninstall` commands.
+- `vap/server/`: Implements the local HTTP control service, authentication, single-run and batch Collection scheduling, SLO recommendation (`/api/recommend`), hardware-limit explanation (`/api/explain`), and Agent tool registration.
+- `vap/remote/`: Implements SSH host management, in-container autonomous execution (`driver.py`), image option probing (`options_probe.py`), and standalone hardware benchmarking (`machine.py`).
+- `public/`: Browser UI workspaces (`launch.html` at `/`, `workspace.html`, `recommend.html`, `batch.html`, `index.html`, and live English/Chinese translation in `language.js` / `english.js`).
+- `vap/config.py` & `vap/validation.py`: Define strict Pydantic configuration models and runtime/security validation.
+- `vap/main.py` & `vap/pipelines/`: Implement local (`TorchProfilingPipeline`) and remote (`RemotePipeline`) execution, two-pass profiler-off timing + trace capture, and visualization.
+- `vap/analysis/`: Implements multi-rank trace attribution, collective screening, Goodput/SLO choice maps, and hardware-limit gap analysis.
+- `vap/agent/` & `skills/TorchProfilerTraceSkill/`: Implement the optional LLM Agent, approval gates, workbench tools, and Perfetto SQL workflows.
 
 ---
 

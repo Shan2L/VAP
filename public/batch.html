@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="/public/language.js"></script>
+  <title>VAP · 批量实验</title>
+  <link rel="stylesheet" href="/public/launch.css" />
+  <link rel="stylesheet" href="/public/shell.css" />
+  <link rel="stylesheet" href="/public/batch.css" />
+  <body class="vapFabric found batchPage">
+    <header class="vapBar"><script src="/public/nav.js"></script></header>
+    <main>
+      <div class="bar">
+        <div class="names">
+          <div class="line"><h1 id="title">批量实验</h1><input id="name" maxlength="80" aria-label="Collection 名称" placeholder="给 Collection 起个名字" hidden /><span id="badge"></span></div>
+          <div class="under"><span id="about"></span><a class="link" id="rebase" href="/" hidden>修改</a><span id="message" role="status" aria-live="polite">正在读取…</span></div>
+        </div>
+        <div class="actions ml">
+          <div class="switchMode viewSwitch" id="subview" hidden><span aria-current="page">实验清单</span><a id="advice">推荐分析</a></div>
+          <button id="switch">切换</button>
+          <details id="menu" hidden>
+            <summary>更多</summary>
+            <div><button id="fresh">新建 Collection</button><button id="take">导入</button><button id="give">导出 JSON</button><button id="discard" data-act="discard">删除</button></div>
+          </details>
+          <button class="primary" id="go" hidden></button>
+        </div>
+      </div>
+      <div id="sheet" hidden>
+        <section id="planner" aria-label="并行计划">
+          <div class="head"><h2>选并行计划</h2><div class="tabs" id="modes" role="group" aria-label="怎么选并行计划"><button data-mode="cards">按卡数</button><button data-mode="all">本机全部</button><button data-mode="own">自定义</button></div><button class="link ml" id="fold">返回清单</button></div>
+          <div id="choices"></div>
+          <div class="choice" id="settings">
+            <span>设置</span>
+            <div>
+              <label title="可以填多个，用逗号隔开，每个并发都会跑一遍">并发<input id="loads" /></label>
+              <label>轮次<input id="rounds" value="1" inputmode="numeric" /></label>
+              <label class="tick" title="每种布局多抓一份 Trace，推荐页才能分析离理论上限差在哪里。不影响压测成绩，会多花一些时间"><input type="checkbox" id="traced" checked />抓 Trace</label>
+              <label class="tick" id="expertsOn" title="专家并行，只对 MoE 模型有意义"><input type="checkbox" id="experts" checked />也试 EP</label>
+              <label class="tick" id="oddOn"><input type="checkbox" id="odd" />含 3、5、6、7 卡</label>
+            </div>
+          </div>
+          <div class="tail"><span id="sum"></span><button class="primary" id="fill">放进清单</button></div>
+        </section>
+        <section id="work">
+          <div class="head"><h2>实验清单</h2><small id="count"></small><span class="n" id="note"></span><span class="ml" id="control"></span><a class="link" id="pair" hidden></a><button class="link" id="unfold">加并行计划</button><button class="link" id="more">加一条</button><details id="offer"><summary>加参数列</summary><div id="common"></div></details></div>
+          <div class="gauge" id="gauge" hidden></div>
+          <div class="frame">
+            <table>
+              <thead id="columns"></thead>
+              <tbody id="done"></tbody>
+              <tbody id="draft"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+    <dialog id="records">
+      <div class="bar"><h2><i data-ico="folder"></i>切换 Collection</h2><div class="inset ml"><i data-ico="search"></i><input id="find" placeholder="搜索名称、模型或机器" aria-label="搜索 Collection" /></div><button class="bare" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
+      <div class="frame"><table><thead><tr><th class="l">名称</th><th class="l">模型</th><th class="l">机器</th><th>完成</th><th>状态</th><th>创建时间</th></tr></thead><tbody id="found"></tbody></table></div>
+    </dialog>
+    <dialog id="pack">
+      <div class="bar"><h2><i data-ico="upload"></i>导入实验</h2><button class="mini ml" id="sample">填入示例</button><button id="choose"><i data-ico="folder"></i>选择文件</button><input type="file" id="file" accept=".json,application/json" hidden /><button class="bare" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
+      <textarea id="text" spellcheck="false" aria-label="JSON 内容" placeholder="把 JSON 粘贴到这里，或把文件拖进来"></textarea>
+      <ul id="packSay" aria-live="polite"></ul>
+      <div class="buttons"><small>只放进清单，不会启动</small><button class="ml" data-close>取消</button><button class="primary" id="packGo" disabled>放进清单</button></div>
+    </dialog>
+    <dialog id="opts">
+      <div class="bar"><h2><i data-ico="tune"></i><span id="optTitle"></span></h2><div class="tabs" id="optTabs"></div><div class="inset ml"><i data-ico="search"></i><input id="seek" placeholder="搜索参数名或说明" aria-label="搜索参数" /></div><button class="bare" data-close aria-label="关闭"><i data-ico="close"></i></button></div>
+      <div class="split"><nav id="groups"></nav><div id="list"></div></div>
+      <div class="buttons"><small id="optNote"></small><button class="ml" id="optAll">用到所有新加的行</button><button class="primary" id="optOne">用到这一行</button></div>
+    </dialog>
+    <script src="/public/console.js"></script>
+    <script src="/public/agent-dock.js"></script>
+    <script src="/public/batch.js"></script>
+  </body>
+</html>

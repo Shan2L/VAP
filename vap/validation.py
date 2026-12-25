@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-import os
+import posixpath
 import re
 import subprocess
 from pathlib import Path
@@ -21,6 +21,25 @@ ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEFAULT_VISIBLE_DEVICE_COUNT = 8
 PERFETTO_PORT = 9001
 DRM_SYSFS_DIR = Path("/sys/class/drm")
+# vLLM gives a negative value a meaning only for these.
+MAY_BE_NEGATIVE = {
+    "--custom-output-len",
+    "--frequency-penalty",
+    "--max-logprobs",
+    "--max-model-len",
+    "--presence-penalty",
+    "--top-k",
+}
+MUST_BE_POSITIVE = {
+    "--burstiness",
+    "--gpu-memory-utilization",
+    "--max-concurrency",
+    "--max-num-batched-tokens",
+    "--max-num-seqs",
+    "--num-prompts",
+    "--random-output-len",
+    "--request-rate",
+}
 # An idle card reports well under 100 MiB of VRAM in use.
 GPU_BUSY_VRAM_BYTES = 1 << 30
 
@@ -189,6 +208,34 @@ def validate_runtime_config(config: VAPConfig) -> list[dict[str, str]]:
             }
         )
 
+    profile = config.profiler_cfg
+    if "--profile" in config.vllm_bench_cfg:
+        errors.append(
+            {
+                "path": "vllm_bench_cfg.--profile",
+                "message": "Use profiler_cfg.capture_mode instead of adding --profile to benchmark arguments.",
+            }
+        )
+    if profile.enable and profile.capture_mode == "mixed":
+        bench = config.vllm_bench_cfg
+        prompts = profile.profile_num_prompts or _positive_int(
+            bench, "--num-prompts", default=2
+        )
+        output = (
+            _positive_int(bench, "--random-output-len", default=2)
+            if bench.get("--dataset-name") == "random"
+            else 2
+        )
+        if (
+            min(prompts, output, _positive_int(bench, "--max-concurrency", default=2))
+            < 2
+        ):
+            errors.append(
+                {
+                    "path": "profiler_cfg.capture_mode",
+                    "message": "Mixed requires at least two prompts, concurrency >= 2 and output length >= 2.",
+                }
+            )
     if config.profiler_cfg.two_pass and not config.profiler_cfg.enable:
         errors.append(
             {
@@ -209,6 +256,18 @@ def validate_runtime_config(config: VAPConfig) -> list[dict[str, str]]:
 
     clock_probe = config.clock_probe_cfg
     distributed = config.distributed_cfg
+    if config.host is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}", config.host):
+            errors.append(
+                {"path": "host", "message": "Use a host name or an SSH alias"}
+            )
+        if distributed is not None and distributed.enable:
+            errors.append(
+                {
+                    "path": "distributed_cfg.enable",
+                    "message": "Runs across several machines need host to be unset",
+                }
+            )
     if distributed is not None and distributed.enable:
         if not distributed.worker_nodes:
             errors.append(
@@ -360,7 +419,7 @@ def validate_risky_config(config: VAPConfig) -> list[dict[str, str]]:
     errors: list[dict[str, str]] = []
 
     model_name = config.model_cfg.model_name
-    if os.path.isabs(model_name) or ".." in Path(model_name).parts:
+    if posixpath.isabs(model_name) or ".." in Path(model_name).parts:
         errors.append(
             {
                 "path": "model_cfg.model_name",
@@ -408,14 +467,14 @@ def validate_risky_config(config: VAPConfig) -> list[dict[str, str]]:
             )
 
     for index, mount in enumerate(config.container_cfg.mounts or []):
-        if not os.path.isabs(mount.source):
+        if not posixpath.isabs(mount.source):
             errors.append(
                 {
                     "path": f"container_cfg.mounts.{index}.source",
                     "message": "Host mount source must be an absolute path",
                 }
             )
-        if not os.path.isabs(mount.target):
+        if not posixpath.isabs(mount.target):
             errors.append(
                 {
                     "path": f"container_cfg.mounts.{index}.target",
@@ -431,7 +490,7 @@ def validate_risky_config(config: VAPConfig) -> list[dict[str, str]]:
             )
 
     for index, device in enumerate(config.container_cfg.devices or []):
-        if not os.path.isabs(device):
+        if not posixpath.isabs(device):
             errors.append(
                 {
                     "path": f"container_cfg.devices.{index}",
@@ -449,9 +508,31 @@ def validate_risky_config(config: VAPConfig) -> list[dict[str, str]]:
     return errors
 
 
+def value_fault(name: str, value: Any) -> str:
+    """Why this number can never work. vLLM itself accepts many of them silently."""
+    if value is None or isinstance(value, bool):
+        return ""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    name = name.replace("_", "-")
+    if math.isnan(number):
+        return "要填数字"
+    if name in MUST_BE_POSITIVE and number <= 0:
+        return "必须大于 0"
+    if number < 0 and (name not in MAY_BE_NEGATIVE):
+        return "不能是负数"
+    if name == "--max-model-len" and number <= 0 and number != -1:
+        return "必须大于 0，或填 -1 自动选择"
+    return ""
+
+
 def validate_cli_args(cfg_name: str, cfg: dict[str, Any]) -> list[dict[str, str]]:
     errors: list[dict[str, str]] = []
     for key, value in cfg.items():
+        if fault := value_fault(key, value):
+            errors.append({"path": f"{cfg_name}.{key}", "message": fault})
         if not key.startswith("-"):
             errors.append(
                 {

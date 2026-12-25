@@ -6,9 +6,11 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from vap.config import VAPConfig
+from vap.config import VAPConfig, parallel_sizes
 from vap.postprocess.align import TraceInput, align_traces
 from vap.postprocess.fuse import fuse_traces
+from vap.postprocess.json_trace import iter_trace_events
+from vap.postprocess.phases import count_event, save_coverage
 from vap.postprocess.trace import (
     collect_pytorch_trace_files,
     find_perfetto_trace,
@@ -99,7 +101,7 @@ class TracePostprocessor:
                 for name, (size, _mtime_ns) in snapshot.items():
                     if size <= 0:
                         all_nonempty = False
-                    rank = trace_rank(name)
+                    rank = self._rank(name)
                     rank_counts[rank] = rank_counts.get(rank, 0) + 1
 
             complete = (
@@ -208,7 +210,7 @@ class TracePostprocessor:
         ranked_traces: dict[int, str] = {}
         for path in local_traces:
             try:
-                rank = trace_rank(path)
+                rank = self._rank(path)
             except ValueError:
                 logger.info(
                     "Skipping non-rank profiler trace during single-node "
@@ -223,7 +225,19 @@ class TracePostprocessor:
             ranked_traces[rank] = path
         self.validate_trace_ranks(ranked_traces)
         if len(ranked_traces) == 1:
-            return next(iter(ranked_traces.values()))
+            rank, path = next(iter(ranked_traces.items()))
+            counts = {}
+            try:
+                for event in iter_trace_events(path):
+                    count_event(counts, event)
+                save_coverage(
+                    Path(self.log_path),
+                    self.config.profiler_cfg.capture_mode,
+                    {str(rank): counts},
+                )
+            except (OSError, ValueError, EOFError) as exc:
+                logger.warning("Could not inspect trace phases: %s", exc)
+            return path
         return self.fuse_trace_files(
             ranked_traces,
             profile_dir,
@@ -254,7 +268,12 @@ class TracePostprocessor:
             len(traces),
             "aligned" if aligned else "raw",
         )
-        return fuse_traces(traces, output_file)
+        counts = {}
+        result = fuse_traces(traces, output_file, phase_counts=counts)
+        save_coverage(
+            Path(self.log_path), self.config.profiler_cfg.capture_mode, counts
+        )
+        return result
 
     def distributed_trace_inputs(
         self,
@@ -270,7 +289,7 @@ class TracePostprocessor:
 
         def add_rank_trace(path: str, source_node: str) -> None:
             try:
-                rank = trace_rank(path)
+                rank = self._rank(path)
             except ValueError:
                 logger.info(
                     "Skipping non-rank profiler trace during distributed alignment: %s",
@@ -318,6 +337,10 @@ class TracePostprocessor:
             f"missing={missing}, unexpected={unexpected}, "
             f"expected={sorted(expected)}, actual={sorted(actual)}"
         )
+
+    def _rank(self, path: str | os.PathLike[str]) -> int:
+        tp, pp, _, _ = parallel_sizes(self.config.vllm_deploy_cfg)
+        return trace_rank(path, tp * pp)
 
     def expected_trace_ranks(self) -> set[int]:
         return set(range(self.config.parallel_world_size))

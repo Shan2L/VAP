@@ -17,6 +17,7 @@ from vap.clock_probe.execution.host import (
     ssh_command,
 )
 from vap.config import VAPConfig
+from vap.remote.pipeline import inspect
 from vap.runners import DockerTarget
 from vap.runners.docker import create_docker_client, sweep_vap_containers
 from vap.runners.ssh_identity import resolve_ssh_identity
@@ -88,6 +89,27 @@ def _sweep_local_vap_containers_if_idle() -> None:
 
 def describe_listening_port(port: int) -> str | None:
     """Best-effort description of a local TCP LISTEN occupant."""
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["netstat.exe", "-ano", "-p", "tcp"],
+                capture_output=True,
+                timeout=3,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        for line in result.stdout.decode("ascii", errors="replace").splitlines():
+            parts = line.split()
+            if (
+                len(parts) == 5
+                and parts[0] == "TCP"
+                and parts[1].endswith(f":{int(port)}")
+                and parts[2] == "0.0.0.0:0"
+                and parts[4].isdigit()
+            ):
+                return f"PID {parts[4]}"
+        return None
     hexport = f"{int(port):04X}"
     inodes: set[str] = set()
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
@@ -132,13 +154,15 @@ def describe_listening_port(port: int) -> str | None:
 def is_local_port_available(port: int) -> bool:
     """True when IPv4 0.0.0.0 can be bound (LISTEN occupied => False).
 
-    SO_REUSEADDR ignores TIME_WAIT leftovers from a previous Ray/vLLM process.
+    On Windows a shared bind can succeed even on a listening socket.
+    On Linux SO_REUSEADDR ignores TIME_WAIT leftovers from a previous process.
     Dual-stack IPv6 binds are not required: this machine has
     net.ipv6.bindv6only=0, so binding :: would also grab IPv4 and make a
     follow-up ::1 bind fail even when the port is free.
     """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        option = getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR)
+        sock.setsockopt(socket.SOL_SOCKET, option, 1)
         sock.settimeout(1.0)
         try:
             sock.bind(("0.0.0.0", port))
@@ -153,6 +177,9 @@ def check_config_ports(payload: dict[str, Any]) -> dict[str, Any]:
         return {"valid": False, "ports": [], "errors": validation["errors"]}
 
     config = VAPConfig.model_validate(payload)
+    if config.host:
+        # Checked on that machine together with its other resources.
+        return {"valid": True, "ports": []}
     _sweep_local_vap_containers_if_idle()
     ports = [
         {
@@ -253,6 +280,12 @@ def check_config_machines(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_config_resources(payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("host"):
+        try:
+            checks = inspect(VAPConfig.model_validate(payload))
+        except (ConnectionError, RuntimeError, ValueError) as exc:
+            checks = [{"name": "SSH", "ok": False, "message": str(exc)}]
+        return {"valid": all(check["ok"] for check in checks), "checks": checks}
     checks = [
         *check_config_model_resources(payload)["checks"],
         *check_config_docker_resources(payload)["checks"],

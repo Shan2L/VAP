@@ -9,6 +9,7 @@ from decimal import Decimal
 from statistics import fmean
 
 from vap.analysis import attribution as attr
+from vap.analysis import comm_model
 
 from .inputs import (
     Measurement,
@@ -214,7 +215,8 @@ def diagnose(left, right):
                 f"Unequal active sequences ({a['active']:g} vs {b['active']:g}). Match batch and context before comparing kernels."
             )
         else:
-            ideal = attr.ideal_values(a["components_us"], factor)
+            scale, _ = comm_model.ratio("all_reduce", left["tp"], right["tp"])
+            ideal = attr.ideal_values(a["components_us"], factor, scale)
             result["decode_reference_ms"] = sum(ideal.values()) / 1000
             result["decode_delta_ms"] = {
                 k: (b["components_us"][k] - ideal[k]) / 1000 for k in attr.CATEGORIES
@@ -226,7 +228,7 @@ def diagnose(left, right):
                     f"Largest positive decode deviation: {largest} (+{delta[largest]:.2f} ms/step). Verify context length and kernel path before attributing it."
                 )
             findings.append(
-                "Decode reference scales compute with fixed overhead. Step deviations do not measure recoverable serving gains."
+                "Decode reference scales compute with the GPUs and transfers with the ring's data volume; waiting and idle are fixed. Step deviations do not measure recoverable serving gains."
             )
     else:
         findings.append(

@@ -12,6 +12,7 @@ from typing import Any
 
 from vap.analysis import attribution as ta
 from vap.postprocess.json_trace import iter_trace_events
+from vap.postprocess.trace import find_merged_trace
 from vap.server import analysis, settings
 
 # Temporary SQLite databases are private to this process and deleted on close.
@@ -19,6 +20,8 @@ from vap.server import analysis, settings
 _LOCK = threading.Lock()
 _CACHE: OrderedDict[tuple, sqlite3.Connection] = OrderedDict()
 _PAGE = 32
+_MAX_LANE_EVENTS = 4000
+_MAX_LANE_KERNELS = 40
 _FIELDS = "event_id,name,kind,ts,dur,pid,tid,stream,corr,external"
 
 
@@ -190,6 +193,64 @@ def _detail(db, event):
     return data
 
 
+def _window(args):
+    window = args.get("window_us")
+    if window is not None and (
+        not isinstance(window, list)
+        or len(window) != 2
+        or not all(map(_number, window))
+        or window[0] >= window[1]
+    ):
+        raise ValueError("Expected an increasing time interval in microseconds")
+    return window
+
+
+def _lanes(db, args):
+    """Longest GPU events of a window by stream, and complete kernel totals."""
+    window = _window(args)
+    if window is None:
+        raise ValueError("A time interval is required")
+    low, high = window
+    names: dict[tuple[str, str], int] = {}
+
+    def name_index(name, category):
+        kind = ta.classify_kernel(name) if category == "kernel" else "memcpy"
+        return names.setdefault((name, kind), len(names))
+
+    where = "role='gpu' AND ts<? AND ts+dur>?"
+    totals = db.execute(
+        "SELECT name,kind,count(*) AS calls,sum(min(ts+dur,?)-max(ts,?)) AS us "
+        f"FROM events WHERE {where} GROUP BY name,kind ORDER BY us DESC",
+        (high, low, high, low),
+    ).fetchall()
+    rows = db.execute(
+        f"SELECT event_id,name,kind,ts,dur,stream FROM events WHERE {where} "
+        "ORDER BY dur DESC,event_id LIMIT ?",
+        (high, low, _MAX_LANE_EVENTS),
+    ).fetchall()
+    kernels = [
+        [name_index(row["name"], row["kind"]), row["calls"], round(row["us"], 3)]
+        for row in totals[:_MAX_LANE_KERNELS]
+    ]
+    events = [
+        [
+            row["event_id"],
+            name_index(row["name"], row["kind"]),
+            row["stream"],
+            round(row["ts"] - low, 3),
+            round(row["dur"], 3),
+        ]
+        for row in rows
+    ]
+    return {
+        "names": [list(key) for key in names],
+        "events": events,
+        "kernels": kernels,
+        "kernel_names": len(totals),
+        "total": sum(row["calls"] for row in totals),
+    }
+
+
 def _query(db, args):
     filters = ["role='gpu'"]
     params = []
@@ -203,15 +264,8 @@ def _query(db, args):
             "instr(lower(name),lower(?))>0" if field == "search" else field + "=?"
         )
         params.append(value)
-    window = args.get("window_us")
+    window = _window(args)
     if window is not None:
-        if (
-            not isinstance(window, list)
-            or len(window) != 2
-            or not all(map(_number, window))
-            or window[0] >= window[1]
-        ):
-            raise ValueError("Expected an increasing time interval in microseconds")
         filters.append("ts<? AND ts+dur>?")
         params.extend([window[1], window[0]])
     offset = analysis.bounded_int_arg(args, "offset", 0, 0, 2**31 - 1)
@@ -287,6 +341,22 @@ def query_events(args: dict[str, Any]) -> dict[str, Any]:
 
     with _LOCK:
         path, key = resolve()
-        result = _query(_index(path, key), args)
+        view = _lanes if args.get("view") == "lanes" else _query
+        result = view(_index(path, key), args)
         resolve()
         return result
+
+
+def trace_file(args: dict[str, Any]) -> Path:
+    """The file to open in Perfetto: one rank, or all of them without file_index."""
+    _, profile = _profile(args)
+    if args.get("file_index") is None:
+        path = find_merged_trace(profile)
+        if path is None or not path.resolve().is_relative_to(profile):
+            raise ValueError("这次实验没有合并的 Trace")
+        return path
+    files, _, _ = _sources(profile, args.get("version") or "")
+    index = analysis.bounded_int_arg(args, "file_index", None, 0, len(files) - 1)
+    if index is None or not files:
+        raise ValueError("Invalid trace index")
+    return files[index]
