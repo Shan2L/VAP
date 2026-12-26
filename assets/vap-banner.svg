@@ -1,71 +1,192 @@
-<svg width="1200" height="320" viewBox="0 0 1200 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
-  <title id="title">VAP — vLLM profiling control plane</title>
-  <desc id="desc">A light technical banner showing VAP and its profiling workflow from configuration to visualization.</desc>
+<svg viewBox="0 0 1200 360" width="100%" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">VAP — Hardware-Grounded vLLM Parallel Selection &amp; Profiling Control Plane</title>
+  <desc id="desc">Dark precision-instrument banner illustrating VAP's zero-install SSH hardware probing, 2D SLO Choice Map, hardware-limit waterfall, and multi-rank PyTorch trace attribution.</desc>
   <defs>
-    <linearGradient id="background" x1="64" y1="24" x2="1136" y2="296" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#EEF5FF"/>
+    <linearGradient id="chassis" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A111D"/>
+      <stop offset="0.55" stop-color="#070C15"/>
+      <stop offset="1" stop-color="#05080F"/>
     </linearGradient>
-    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1.2" fill="#94A3B8" fill-opacity="0.16"/>
+    <radialGradient id="glowMint" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(880 80) rotate(135) scale(460 280)">
+      <stop stop-color="#6BE1C8" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#6BE1C8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(240 20) rotate(45) scale(420 260)">
+      <stop stop-color="#4F8BFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#4F8BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#89C4FF" stop-opacity="0.32"/>
+      <stop offset="0.5" stop-color="#6BE1C8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#89C4FF" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="hudPanel" x1="600" y1="34" x2="1156" y2="326" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#101B2D" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#0A121F" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="tileBest" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#38B29D"/>
+      <stop offset="1" stop-color="#1E7B74"/>
+    </linearGradient>
+    <linearGradient id="tileMid" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#285F8A"/>
+      <stop offset="1" stop-color="#1A3F63"/>
+    </linearGradient>
+    <linearGradient id="tileAlt" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#223D66"/>
+      <stop offset="1" stop-color="#162947"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" stroke="#94BCE8" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 0V8" stroke="#9FC4FF" stroke-opacity="0.08" stroke-width="2"/>
     </pattern>
   </defs>
 
-  <rect x="1" y="1" width="1198" height="318" rx="24" fill="url(#background)" stroke="#D9E4F2" stroke-width="2"/>
-  <rect x="24" y="24" width="1152" height="272" rx="18" fill="url(#dots)"/>
+  <!-- Outer Anodized Chassis -->
+  <rect x="1" y="1" width="1198" height="358" rx="22" fill="url(#chassis)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1196" height="356" rx="21" fill="url(#glowBlue)"/>
+  <rect x="2" y="2" width="1196" height="356" rx="21" fill="url(#glowMint)"/>
+  <rect x="16" y="16" width="1168" height="328" rx="16" fill="url(#grid)"/>
 
-  <circle cx="1090" cy="52" r="88" fill="#DBEAFE" fill-opacity="0.55"/>
-  <circle cx="1138" cy="270" r="58" fill="#E0E7FF" fill-opacity="0.62"/>
-  <circle cx="62" cy="284" r="44" fill="#E0F2FE" fill-opacity="0.7"/>
+  <!-- Left Identity & Value Column -->
+  <g transform="translate(56 46)">
+    <!-- Kicker Pill -->
+    <rect width="268" height="28" rx="14" fill="#102932" stroke="#6BE1C8" stroke-opacity="0.38"/>
+    <circle cx="16" cy="14" r="4.5" fill="#6BE1C8"/>
+    <circle cx="16" cy="14" r="8" fill="#6BE1C8" fill-opacity="0.22"/>
+    <text x="30" y="18.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#A8F9E6">ROCm · vLLM · CONTROL PLANE</text>
 
-  <g transform="translate(70 56)">
-    <rect width="82" height="28" rx="14" fill="#E0EAFF"/>
-    <circle cx="17" cy="14" r="5" fill="#2563EB"/>
-    <text x="31" y="19" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.4" fill="#334155">PROFILE</text>
-
-    <text x="0" y="114" font-family="Inter, Arial, sans-serif" font-size="88" font-weight="800" letter-spacing="-4" fill="#172033">VAP</text>
-    <rect x="2" y="130" width="64" height="5" rx="2.5" fill="#2563EB"/>
-    <text x="0" y="173" font-family="Inter, Arial, sans-serif" font-size="23" font-weight="700" letter-spacing="1.2" fill="#334155">vLLM PROFILING CONTROL PLANE</text>
-    <text x="0" y="207" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="500" fill="#64748B">Validated runs. Reproducible traces. Actionable evidence.</text>
-  </g>
-
-  <g transform="translate(575 54)">
-    <rect width="550" height="212" rx="18" fill="#FFFFFF" fill-opacity="0.86" stroke="#D6E2F0"/>
-    <text x="28" y="36" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.3" fill="#64748B">PROFILE WORKFLOW</text>
-
-    <path d="M52 91H498" stroke="#B8C7DC" stroke-width="2"/>
-    <path d="M143 86L151 91L143 96" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M250 86L258 91L250 96" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M357 86L365 91L357 96" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M464 86L472 91L464 96" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <g font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle">
-      <rect x="24" y="68" width="92" height="46" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
-      <text x="70" y="95" fill="#1D4ED8">CONFIG</text>
-
-      <rect x="131" y="68" width="92" height="46" rx="12" fill="#EEF2FF" stroke="#C7D2FE"/>
-      <text x="177" y="95" fill="#4338CA">DEPLOY</text>
-
-      <rect x="238" y="68" width="92" height="46" rx="12" fill="#ECFEFF" stroke="#A5F3FC"/>
-      <text x="284" y="95" fill="#0E7490">BENCHMARK</text>
-
-      <rect x="345" y="68" width="92" height="46" rx="12" fill="#F0F9FF" stroke="#BAE6FD"/>
-      <text x="391" y="95" fill="#0369A1">PROFILE</text>
-
-      <rect x="452" y="68" width="74" height="46" rx="12" fill="#F5F3FF" stroke="#DDD6FE"/>
-      <text x="489" y="95" fill="#6D28D9">VIEW</text>
+    <!-- Geometric VAP Brand Lockup -->
+    <g transform="translate(0 48)">
+      <g transform="translate(0 8) scale(1.75)">
+        <path d="M1 2h8l9 17L27 2h8L22 26h-8z" fill="#6BE1C8"/>
+        <path d="M13 2h10l-5 9z" fill="#FFFFFF"/>
+      </g>
+      <text x="76" y="47" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif" font-size="60" font-weight="800" letter-spacing="-2.6" fill="#F1F6FF">VAP</text>
+      <text x="204" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#6BE1C8" fill-opacity="0.85">vLLM Parallel &amp; Trace Studio</text>
     </g>
 
-    <g transform="translate(28 145)">
-      <rect width="494" height="42" rx="11" fill="#F8FAFC" stroke="#E2E8F0"/>
-      <circle cx="22" cy="21" r="6" fill="#22C55E"/>
-      <text x="38" y="18" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" fill="#334155">EVIDENCE READY</text>
-      <text x="38" y="31" font-family="Inter, Arial, sans-serif" font-size="10" fill="#64748B">Logs · multi-rank traces · TensorBoard · Perfetto · Agent analysis</text>
-      <path d="M424 27L438 13L450 23L468 7" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="424" cy="27" r="3" fill="#2563EB"/>
-      <circle cx="438" cy="13" r="3" fill="#2563EB"/>
-      <circle cx="450" cy="23" r="3" fill="#2563EB"/>
-      <circle cx="468" cy="7" r="3" fill="#2563EB"/>
+    <!-- Headline & Subtitle -->
+    <text x="0" y="136" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif" font-size="19.5" font-weight="700" letter-spacing="-0.3" fill="#E6F0FF">Hardware-Grounded Parallel Selection &amp; Trace Attribution</text>
+    <text x="0" y="164" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif" font-size="13.2" font-weight="450" fill="#9CB0CA">Drive bare ROCm servers over SSH. Benchmark without profiler overhead,</text>
+    <text x="0" y="185" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif" font-size="13.2" font-weight="450" fill="#9CB0CA">map optimal TP/PP/DP/EP layouts across SLOs, and attribute every microsecond.</text>
+
+    <!-- 4 Capability Badges -->
+    <g transform="translate(0 214)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">
+      <rect x="0" y="0" width="118" height="30" rx="8" fill="#0D1829" stroke="#94BCE8" stroke-opacity="0.22"/>
+      <text x="59" y="19" text-anchor="middle" fill="#D6E6FF">Zero-Agent SSH</text>
+
+      <rect x="125" y="0" width="124" height="30" rx="8" fill="#0D1829" stroke="#94BCE8" stroke-opacity="0.22"/>
+      <text x="187" y="19" text-anchor="middle" fill="#D6E6FF">Hardware Probe</text>
+
+      <rect x="256" y="0" width="126" height="30" rx="8" fill="#102B33" stroke="#6BE1C8" stroke-opacity="0.38"/>
+      <text x="319" y="19" text-anchor="middle" fill="#9EF7E2">2D Choice Map</text>
+
+      <rect x="389" y="0" width="112" height="30" rx="8" fill="#0D1829" stroke="#94BCE8" stroke-opacity="0.22"/>
+      <text x="445" y="19" text-anchor="middle" fill="#D6E6FF">Rank Traces</text>
+    </g>
+  </g>
+
+  <!-- Right Live Telemetry Instrument Card -->
+  <g transform="translate(612 34)">
+    <rect width="540" height="292" rx="16" fill="url(#hudPanel)" stroke="#94BCE8" stroke-opacity="0.18"/>
+    <line x1="1" y1="40" x2="539" y2="40" stroke="#94BCE8" stroke-opacity="0.12"/>
+
+    <!-- Window Header -->
+    <circle cx="20" cy="20" r="4" fill="#3B5275"/>
+    <circle cx="34" cy="20" r="4" fill="#3B5275"/>
+    <circle cx="48" cy="20" r="4" fill="#6BE1C8"/>
+    <text x="66" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#9CB0CA">SLO CHOICE MAP · P90 GOODPUT/GPU</text>
+    <rect x="418" y="9" width="106" height="22" rx="11" fill="#12363E" stroke="#6BE1C8" stroke-opacity="0.4"/>
+    <text x="471" y="24" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#A6F9E5">BEST: TP2×DP2</text>
+
+    <!-- Mini 2D Choice Map Canvas -->
+    <g transform="translate(22 54)">
+      <rect width="316" height="148" rx="10" fill="#08101C" stroke="#94BCE8" stroke-opacity="0.14"/>
+      <rect width="316" height="148" rx="10" fill="url(#hatch)"/>
+
+      <!-- Territory Regions -->
+      <rect x="64" y="10" width="96" height="58" rx="8" fill="url(#tileAlt)" stroke="#89C4FF" stroke-opacity="0.25"/>
+      <text x="112" y="36" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#D8E8FF">TP4</text>
+      <text x="112" y="51" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#9CB0CA">192 tok/s</text>
+
+      <rect x="164" y="10" width="142" height="106" rx="9" fill="url(#tileBest)" stroke="#9EF7E2" stroke-width="1.4"/>
+      <text x="235" y="66" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#F2FFFC">TP2×DP2</text>
+      <text x="235" y="83" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#D5FFF5">223 tok/s · 96%</text>
+
+      <rect x="118" y="72" width="42" height="44" rx="7" fill="url(#tileMid)" stroke="#89C4FF" stroke-opacity="0.22"/>
+      <text x="139" y="98" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#CFE4FF">DP4</text>
+
+      <text x="58" y="114" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#6F86A6">Infeasible</text>
+
+      <!-- Crosshair Guide & Draggable Target Pin -->
+      <path d="M0 44H206V148" stroke="#E8FFF9" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="3 3"/>
+      <circle cx="206" cy="44" r="11" fill="#6BE1C8" fill-opacity="0.22"/>
+      <circle cx="206" cy="44" r="6" fill="#08101C" stroke="#FFFFFF" stroke-width="2"/>
+      <circle cx="206" cy="44" r="2.2" fill="#6BE1C8"/>
+
+      <rect x="174" y="124" width="64" height="18" rx="5" fill="#EEF6FF"/>
+      <text x="206" y="136.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#081220">≤ 1.5 s</text>
+      <rect x="6" y="35" width="48" height="18" rx="5" fill="#EEF6FF"/>
+      <text x="30" y="47.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#081220">≤ 35 ms</text>
+    </g>
+
+    <!-- Right KPI Readout Well -->
+    <g transform="translate(352 54)">
+      <rect width="166" height="148" rx="10" fill="#08101C" stroke="#94BCE8" stroke-opacity="0.14"/>
+      <text x="14" y="24" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#8BA3C1">HARDWARE LIMIT GAP</text>
+      <text x="14" y="52" font-family="system-ui, sans-serif" font-size="24" font-weight="800" fill="#F2F7FF">32.9<tspan font-size="12" font-weight="500" fill="#8BA3C1"> ms/tok</tspan></text>
+
+      <!-- Mini 4-Segment Waterfall -->
+      <g transform="translate(14 64)">
+        <rect x="0" y="0" width="42" height="8" rx="3" fill="#6BE1C8"/>
+        <rect x="44" y="0" width="22" height="8" rx="2" fill="#4F8BFF"/>
+        <rect x="68" y="0" width="44" height="8" rx="2" fill="#FF9D85"/>
+        <rect x="114" y="0" width="24" height="8" rx="3" fill="#52657E"/>
+      </g>
+
+      <g transform="translate(14 90)" font-family="ui-monospace, monospace" font-size="10">
+        <circle cx="4" cy="-3.5" r="3" fill="#6BE1C8"/>
+        <text x="12" y="0" fill="#B9CCE4">Hardware floor</text>
+        <text x="138" y="0" text-anchor="end" fill="#EEF4FF">9.8ms</text>
+
+        <circle cx="4" cy="15.5" r="3" fill="#4F8BFF"/>
+        <text x="12" y="19" fill="#B9CCE4">Layout cost</text>
+        <text x="138" y="19" text-anchor="end" fill="#EEF4FF">5.1ms</text>
+
+        <circle cx="4" cy="34.5" r="3" fill="#FF9D85"/>
+        <text x="12" y="38" fill="#B9CCE4">Software gap</text>
+        <text x="138" y="38" text-anchor="end" fill="#FFC4B5">12.4ms</text>
+      </g>
+    </g>
+
+    <!-- Bottom Multi-Rank GPU Step Breakdown Bar -->
+    <g transform="translate(22 216)">
+      <text x="0" y="13" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#8BA3C1">DECODE STEP ATTRIBUTION · RANK-AVERAGED EXCLUSIVE GPU TIME</text>
+      <g transform="translate(0 22)">
+        <rect width="496" height="28" rx="7" fill="#070E19" stroke="#94BCE8" stroke-opacity="0.16"/>
+        <g transform="translate(2 2)" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#061220">
+          <rect x="0" y="0" width="114" height="24" rx="5" fill="#7EA6FF"/>
+          <text x="57" y="15.5" text-anchor="middle">GEMM 23.9%</text>
+
+          <rect x="116" y="0" width="52" height="24" rx="2" fill="#B397FF"/>
+          <text x="142" y="15.5" text-anchor="middle">Attn</text>
+
+          <rect x="170" y="0" width="162" height="24" rx="2" fill="#5FB8FF"/>
+          <text x="251" y="15.5" text-anchor="middle">MoE 33.1%</text>
+
+          <rect x="334" y="0" width="52" height="24" rx="2" fill="#C3D36B"/>
+          <text x="360" y="15.5" text-anchor="middle">Lin</text>
+
+          <rect x="388" y="0" width="64" height="24" rx="2" fill="#FFB05E"/>
+          <text x="420" y="15.5" text-anchor="middle">RCCL</text>
+
+          <rect x="454" y="0" width="38" height="24" rx="5" fill="#687B96"/>
+          <text x="473" y="15.5" text-anchor="middle" fill="#EEF4FF">Idle</text>
+        </g>
+      </g>
     </g>
   </g>
 </svg>

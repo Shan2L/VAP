@@ -141,7 +141,7 @@ These tools inspect state without changing a process or configuration:
 
 These tools perform bounded checks or prepare information without starting GPU workloads:
 
-- `change_config`: update the configuration draft on the **环境配置** page (secrets remain protected and changes can be undone in the UI);
+- `change_config`: update the configuration draft on the **Setup** page (secrets remain protected and changes can be undone in the UI);
 - `validate_config`: run strict Pydantic and runtime validation;
 - `check_ports`: check required and optional local ports;
 - `check_resources`: check model paths, Docker image, devices, and mounts;

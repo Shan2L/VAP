@@ -2,6 +2,32 @@
   --vap-radius-sm: 8px;
   --vap-radius-md: 14px;
   --vap-radius-lg: 20px;
+  --vap-mint: #6be1c8;
+  --vap-mint-deep: #0d9488;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0b1322;
+  --md-primary-fg-color--light: #16263f;
+  --md-primary-fg-color--dark: #060a12;
+  --md-accent-fg-color: #0d9488;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #070b12;
+  --md-default-bg-color--light: #0d1522;
+  --md-code-bg-color: #0b1320;
+  --md-primary-fg-color: #09101d;
+  --md-primary-fg-color--light: #132035;
+  --md-primary-fg-color--dark: #05080f;
+  --md-accent-fg-color: #6be1c8;
+  --md-typeset-a-color: #6be1c8;
+}
+
+[data-md-color-scheme="slate"] .md-header {
+  background: rgba(8, 13, 23, 0.86);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(148, 188, 232, 0.14);
 }
 
 .md-grid {
@@ -52,19 +78,22 @@
 }
 
 .vap-hero {
-  margin: 0 0 1.35rem;
-  padding: clamp(1rem, 2vw, 1.45rem);
+  margin: 0 0 1.5rem;
+  padding: clamp(1.1rem, 2.2vw, 1.6rem);
   overflow: hidden;
-  border: 1px solid var(--md-default-fg-color--lightest);
+  border: 1px solid rgba(148, 188, 232, 0.18);
   border-radius: var(--vap-radius-md);
-  background: var(--md-code-bg-color);
+  background:
+    radial-gradient(ellipse at 20% -20%, rgba(107, 225, 200, 0.10), transparent 55%),
+    var(--md-code-bg-color);
+  box-shadow: 0 16px 40px -14px rgba(2, 6, 15, 0.32);
 }
 
 .vap-banner {
   display: block;
   width: 100%;
-  max-height: 9rem;
-  margin: 0 auto 1rem;
+  max-height: 18rem;
+  margin: 0 auto 1.15rem;
   object-fit: contain;
   border-radius: var(--vap-radius-sm);
 }
@@ -72,16 +101,17 @@
 .vap-ui-overview {
   display: block;
   width: 100%;
-  margin: 0.75rem auto 1.25rem;
-  border: 1px solid var(--md-default-fg-color--lightest);
+  margin: 0.75rem auto 1.35rem;
+  border: 1px solid rgba(148, 188, 232, 0.18);
   border-radius: var(--vap-radius-md);
-  background: #f4f7fb;
+  background: #070b12;
+  box-shadow: 0 16px 40px -14px rgba(2, 6, 15, 0.45);
 }
 
 .vap-kicker {
-  margin: 0 0 0.25rem;
-  color: var(--md-primary-fg-color);
-  font-size: 0.62rem;
+  margin: 0 0 0.3rem;
+  color: var(--md-accent-fg-color);
+  font-size: 0.65rem;
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -127,15 +157,17 @@
 }
 
 .md-typeset .grid.cards > ul > li {
-  padding: 0.85rem 1rem;
-  border-color: var(--md-default-fg-color--lightest);
-  border-radius: var(--vap-radius-sm);
-  background: var(--md-default-bg-color);
-  transition: border-color 150ms ease;
+  padding: 0.95rem 1.1rem;
+  border-color: rgba(148, 188, 232, 0.16);
+  border-radius: 10px;
+  background: var(--md-code-bg-color);
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
 .md-typeset .grid.cards > ul > li:hover {
-  border-color: var(--md-primary-fg-color);
+  border-color: var(--md-accent-fg-color);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px -12px rgba(13, 148, 136, 0.28);
 }
 
 .md-typeset .admonition,

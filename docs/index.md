@@ -51,68 +51,61 @@ keeping configuration, logs, and trace artifacts together.
 
 ```mermaid
 flowchart LR
-    Operator["Operator"] --> Entry["Web UI, CLI, or Agent"]
-    Entry --> Validation["Strict config and resource validation"]
-    Validation --> Workflow["VAP workflow"]
-    Workflow --> Docker["Docker Engine"]
-    Docker --> VLLM["vLLM service"]
-    Workflow --> Benchmark["vLLM benchmark"]
-    VLLM --> Traces["Torch Profiler traces"]
-    Benchmark --> Traces
-    Traces --> Fusion["Multi-rank trace fusion"]
-    Fusion --> TensorBoard["TensorBoard"]
-    Fusion --> Perfetto["Perfetto"]
-    Workflow --> Logs["Run logs and config snapshot"]
+    Control["Controller (Linux or Windows)"] -->|"SSH and Docker"| Probe["Hardware Baseline Probe"]
+    Control -->|"Zero-GPU Rehearsal"| Plan["Collection Layout Planner"]
+    Plan --> Driver["Two-Pass Container Driver"]
+    Probe --> Recommend["2D SLO Choice Map and Limit Gap"]
+    Driver --> Recommend
+    Driver --> Studio["Multi-Rank Trace Studio"]
 ```
 
 ## Why VAP Exists
 
 <div class="grid cards" markdown>
 
--   **Repeatable runs**
+-   **Hardware-grounded baselines**
 
-    Every run receives an immutable configuration snapshot and timestamped log
-    directory.
+    Standalone GPU, memory, interconnect, and disk probes catch degraded PCIe
+    lanes, thermal throttling, or faulty cards before they skew your benchmarks.
 
--   **Early failure**
+-   **Unpolluted two-pass timing**
 
-    Ports, paths, images, devices, mounts, CLI arguments, and security-sensitive
-    options are checked before an expensive profiling run.
+    Throughput and TTFT/TPOT quantiles are always measured with the profiler off;
+    Torch Profiler runs in a separate `seed + 1` pass and stops once all rank
+    traces flush.
 
--   **One evidence path**
+-   **SLO-driven layout decisions**
 
-    Deployment logs, benchmark logs, profiler traces, merged rank timelines,
-    TensorBoard, and Perfetto all refer to the same run.
+    Drag `(TTFT, TPOT)` limits on a zero-interpolation 2D Choice Map to pick the
+    highest-goodput configuration at P50/P90/P99, then inspect its distance from
+    hardware limits.
 
--   **Controlled automation**
+-   **Approval-gated AI copilot**
 
-    The optional Agent can inspect and explain state, while start and stop actions
-    still require explicit approval.
+    The contextual VAP Agent inspects machine health, ranks Collections, explains
+    hardware-limit gaps, and queries Perfetto SQL—while requiring explicit human
+    approval before starting or stopping any GPU workload.
 
 </div>
 
-## How a Run Works
+## How a Two-Pass Run Works
 
 ```mermaid
 sequenceDiagram
     participant User
-    participant VAP
-    participant Docker
-    participant VLLM as vLLM
-    participant Bench as Benchmark
-    participant Viz as Visualization
+    participant VAP as VAP Controller
+    participant Host as Target GPU Container
+    participant VLLM as vLLM Engine
+    participant Analysis as Choice Map and Trace Studio
 
-    User->>VAP: Validate configuration and start
-    VAP->>Docker: Start privileged profiling container
-    Docker->>VLLM: Launch vLLM service
-    VAP->>VLLM: Poll health endpoint
-    VAP->>VLLM: Start profiler
-    VAP->>Bench: Execute benchmark workload
-    Bench->>VLLM: Send inference requests
-    VAP->>VLLM: Stop profiler
-    VAP->>Docker: Stop and remove container
-    VAP->>Viz: Fuse traces and start viewers
-    Viz-->>User: Logs, TensorBoard, and Perfetto evidence
+    User->>VAP: Validate setup or start Collection
+    VAP->>Host: Pre-flight GPU, port, image check and start container
+    Host->>VLLM: Launch vLLM and wait for health endpoint
+    Host->>VLLM: Warmup and Pass 1 timed benchmark (profiler OFF)
+    Host->>VLLM: Start profiler, run Pass 2 capture (seed + 1), stop profiler
+    Host->>Host: Wait for all rank traces and scan Triton AOT cache
+    Host-->>VAP: Fetch bench JSON, runtime telemetry, traces and remove container
+    VAP-->>Analysis: Goodput Choice Map, Hardware-Limit Gap, Perfetto and TensorBoard
 ```
 
 ## Quick Start

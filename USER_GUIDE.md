@@ -360,7 +360,7 @@ without Torch Profiler, traces, TensorBoard, or Perfetto.
 - `profile_num_prompts`: Optional positive request count for the trace pass (`vllm_bench_profile.log`). The timed benchmark keeps its original count. Choose enough requests to reach the capture window.
 - `tensorboard_port`: TensorBoard listening port; defaults to `6006`. Only checked when profiling is enabled.
 
-Use **实验启动 → 实验参数 → Torch Profiler** to select a capture target.
+Use **Setup → Experiment Parameters → Torch Profiler** to select a capture target.
 The new modes use the benchmark client's [native profiling switch](https://github.com/vllm-project/vllm/blob/main/vllm/benchmarks/serve.py) after the initial test request and warmups.
 Keep `--profile` out of `vllm_bench_cfg`. Only the second pass uses it.
 

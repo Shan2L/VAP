@@ -2,276 +2,107 @@
 
 <div class="vap-lead" markdown>
 
-This page maps the VAP Web UI across its core workspaces: **环境配置** (`/` /
-`launch.html` for host connection, hardware testing, and single runs),
-**Trace 分析** (`workspace.html` for single-run breakdown and A/B trace
-comparison), **并行配置推荐** (`recommend.html` & `batch.html` for batch
-Collections, parallel layout planning, SLO choice maps, and hardware-limit
-explanations), and the docked/full **Console & Agent** views (`index.html`).
-Header language switching (**English / 中文**) updates every page live without
-reloading. Configuration-field semantics remain in the
-[User Guide](https://shan2l.github.io/VAP/user-guide/).
+This guide maps every workspace in the VAP browser control plane—from connecting to a bare ROCm server over SSH and inspecting its 3D GPU/PCIe topology, to sweeping parallel layouts in a **Collection**, dragging SLO targets on the **2D Choice Map**, and drilling into **multi-rank PyTorch traces** alongside the **VAP Agent**.
 
 </div>
 
-## Screen Map
+## Control Plane Map
 
-![Annotated VAP Web UI layout](assets/ui-overview.svg){ .vap-ui-overview }
+![Annotated VAP Control Plane Workspace Architecture](assets/ui-overview.svg){ .vap-ui-overview }
 
 <div class="grid cards" markdown>
 
--   **1 · Header toolbar**
+-   **1 · Global Navigation & Live Language Toggle**
 
-    Global actions for theme, configuration, workflow control, and result
-    viewers.
+    Switch across **Setup**, **Trace Analysis**, **Recommendations**, and the **VAP Agent** drawer. Click **English / 中文** at the top right to switch every label and message live without reloading.
 
--   **2 · Workspace switcher**
+-   **2 · Setup & 3D Server Topology (`/` · `launch.html`)**
 
-    Changes the left workspace between deterministic configuration and the
-    optional Agent.
+    Connect to a target Linux GPU host via SSH, inspect its dual-socket CPU/NUMA/GPU/NVMe topology in 3D, run the standalone hardware baseline test, edit model/vLLM/profiler parameters, or launch a validated two-pass run.
 
--   **3 · Active workspace**
+-   **3 · Batch Collections & Parallel Planner (`batch.html`)**
 
-    Shows one expanded task area at a time so a long configuration remains
-    scannable.
+    Enumerate valid `TP × PP × DP (+ EP)` layouts by GPU count, whole machine, or custom dimensions. Invalid head/KV-head/expert splits are excluded automatically, OOM layouts are dimmed, and all CLI flags are dry-run verified inside the container image before execution.
 
--   **4 · Resizable splitter**
+-   **4 · 2D SLO Choice Map & Hardware-Limit Waterfall (`recommend.html`)**
 
-    Balances editing space against log visibility. It disappears when the layout
-    stacks on a small screen.
+    Drag the `(TTFT, TPOT)` crosshair or click scenario presets (`Live chat`, `Coding`, `Batch`) to rank configurations by Goodput at P50/P90/P99. Expand any row for its 4-segment **Hardware-Limit Waterfall** (`Floor · Layout · Software · Unknown`).
 
--   **5 · Run status and evidence**
+-   **5 · Multi-Rank Trace & Kernel Attribution (`workspace.html`)**
 
-    The active Run Log carries lifecycle state and the main explanation of what
-    VAP is doing.
+    Inspect single runs or A/B pairs across exclusive GPU step categories, runtime power/thermal/KV series, per-layer/per-rank stacks, automated collective wait & Triton AOT cache findings, source SQLite events, and critical-path simulation.
 
--   **6 · Specialized logs**
+-   **6 & 7 · Contextual Agent Drawer & Docked Live Console**
 
-    Deployment and benchmark evidence remain separate, copyable, and
-    downloadable.
+    Open the **VAP Agent** beside any page—its capsule composer tracks your live page and selected run while gating mutations behind explicit approval. Resize the bottom **Console** bar anytime for live `Run`, `Deploy`, and `Benchmark` logs plus one-click `TensorBoard ↗`.
 
 </div>
 
-## Three Ways to Work
+---
 
-<div class="grid cards" markdown>
-
--   **Config workspace**
-
-    Direct, deterministic editing. Use it when you know the model, image, and
-    workload settings you want. Panels collapse so only the current concern is
-    expanded.
-
--   **Agent workspace**
-
-    Guided reasoning. Use it to refine a plan, interpret warnings, analyze logs,
-    or run the trace-analysis Skill. Mutating actions still require approval.
-
--   **Log workspace**
-
-    Shared evidence. It remains visible beside either Config or Agent, allowing
-    the user to compare recommendations or edits with actual runtime output.
-
-</div>
-
-The Config and Agent tabs change only the left workspace. They do not start,
-stop, or alter a running workflow.
-
-## Toolbar by Intent
+## End-to-End Decision Loop
 
 ```mermaid
 flowchart LR
-    Intent{"What do you want to do?"}
-    Intent --> Prepare["Prepare"]
-    Intent --> Control["Control"]
-    Intent --> Inspect["Inspect"]
-
-    Prepare --> Reload["Reload"]
-    Prepare --> Validate["Validate Config"]
-    Prepare --> Export["Download Config"]
-
-    Control --> Run["Run"]
-    Control --> Stop["Stop"]
-
-    Inspect --> TensorBoard["TensorBoard"]
-    Inspect --> Perfetto["Perfetto"]
-    Inspect --> Trace["Download Trace"]
+    Setup["1. Setup and Hardware Test"] --> Plan["2. Collection Layout Planner"]
+    Plan --> Map["3. 2D SLO Choice Map"]
+    Map --> Gap["4. Hardware-Limit Waterfall"]
+    Gap --> Trace["5. Multi-Rank Trace Studio"]
+    Trace -.->|"Next hypothesis"| Plan
 ```
 
-### Prepare
+---
 
-- **Reload** returns the form to the latest backend configuration and discards
-  the browser draft.
-- **Validate Config** runs the same checks used before execution but does not
-  start vLLM.
-- **Download Config** exports the current form as JSON; it does not overwrite
-  the saved config.
+## Workspace Breakdown
 
-### Control
+### 1. Setup (`/` · `launch.html`)
 
-- **Run** validates, creates a private run snapshot, and starts the workflow.
-- **Stop** terminates the active process group. A request made during startup is
-  remembered.
+- **Machine & Devices Tab**: Enter any hostname, SSH alias, or `user@host` (or pick from discovered `~/.ssh/config` entries). Once connected, toggle between the interactive **3D Server View** (showing NUMA sockets, PCIe/xGMI lanes, VRAM capacity, and measured GB/s / BF16 TFLOPS) and the **Hardware Test Report** (3,000-round repeatability & 80% VRAM integrity check, FP32/BF16/FP16/FP8/INT8 peaks, and peer copy matrix).
+- **Experiment Parameters Tab**: Select discovered model weights, container image,parallelism (`TP`, `PP`, `DP`), benchmark request shape, and **Torch Profiler Capture Mode** (`Manual`, `Prefill`, `Decode`, `Mixed`, `Full`).
+- **Action Hierarchy**: Primary **Validate & Run** starts a two-pass run; **Batch Experiments** opens a new Collection pre-seeded with your current setup; quiet utility actions (**Undo**, **All Options**, **Import**, **Export JSON**) stay unobtrusive until needed.
 
-### Inspect
+### 2. Collections & Parallel Planner (`batch.html`)
 
-- **TensorBoard** appears when the TensorBoard process is ready.
-- **Perfetto** automatically sends the selected trace when local integration is
-  available.
-- **Download Trace** downloads the complete profile archive.
+- **Dual-View Switcher (`[Experiment List | Recommendations]`)**: Seamlessly flip between managing a Collection's run queue and analyzing its finished measurements.
+- **Parallel Layout Planner**:
+  - **By GPU Count / Whole Machine / Custom**: Automatically filters layouts against `num_attention_heads`, `num_key_value_heads` (divisibility or replication), `num_hidden_layers`, and MoE `num_experts`.
+  - **Pre-Flight Rehearsal**: Before starting a batch, VAP runs the selected image's own vLLM parser (using zero GPUs) to catch incompatible flags across every row.
+  - **Smart Queue Recovery**: Runs execute sequentially in autonomous remote containers; isolated OOM or vLLM validation refusals do not abort unrelated layouts, while 3 consecutive system failures pause the queue safely.
 
-If port `9001` is unavailable, the Perfetto button opens a manual-import dialog
-with a single-trace download and a link to
-[`https://ui.perfetto.dev/`](https://ui.perfetto.dev/).
+### 3. Parallel Recommendations (`recommend.html`)
 
-## Interface States
+- **Service Goal Bar**: Edit `TTFT ≤ s`, `TPOT ≤ ms`, request attainment (`P50`, `P90`, `P99`), and `Max GPUs`, choose one-click presets (`Live chat`, `Coding`, `Batch`), and toggle **Goodput/GPU** vs. **Total Goodput**.
+- **Choice Map & Frontier**:
+  - **Choice Map**: Displays the highest-goodput measured layout for every `(TTFT, TPOT)` pair; narrow strips within 5% merge into stable neighboring territories. Drag the white target pin to explore tradeoffs live.
+  - **Frontier Chart**: Plots Goodput against per-user token speed (`1000 / TPOT`), marking ring attainment shares and hollow single-repeat points.
+- **Expandable Hardware-Limit Breakdown**: Click any row in the ranking table to unfold its 4-segment waterfall bar, per-component limits (`Attention`, `GEMM`, `Communication`, `Wait`, `Bubble`, `Idle`, `Context growth`), reconstructed collective pattern, hardware warnings, and direct links to **Open trace analysis** or **Compare trace with baseline**.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Idle
-    Idle --> Validating: Validate or Run
-    Validating --> Idle: Validation only
-    Validating --> Running: Start accepted
-    Running --> Stopping: Stop
-    Running --> Results: Workflow completes
-    Stopping --> Results: Process exits
-    Results --> Validating: Next run
+### 4. Trace Analysis (`workspace.html`)
 
-    state Idle {
-        [*] --> Editing
-        state "Configuration controls enabled" as Editing
-    }
+- **Single Run vs. A/B Comparison**: Browse the 50 most recent runs, import external `.json` / `.json.gz` / multi-rank `.zip` traces, or compare two runs (`B − A`).
+- **Ten Specialized Views**:
+  1. **Time breakdown** — Exclusive step duration track + kernel/gap/layer tables;
+  2. **Runtime** — Time-series KV cache usage, queueing, GPU clocks, temperatures, throttling, and joules per output token;
+  3. **Trace comparison** — Binned per-stream GPU kernel lanes with brush zoom;
+  4. **By rank** — Per-GPU compute/communication balance across TP/PP/DP;
+  5. **Layers** — Per-decoder-layer breakdown and A/B deltas;
+  6. **Kernels** — Aggregated kernel durations, call counts, and medians;
+  7. **Communication** — Matched collective spread cycling (`N` shortcut) and concurrent multi-stream communication ratios;
+  8. **Source events** — On-demand SQLite browser over raw GPU kernels, runtime launches, and CPU operators;
+  9. **Critical path** — Exclusive slowdown bill (`B − A`) and interactive DAG what-if slider;
+  10. **Cross-rank** — Peer kernel distributions, launch geometry, and **Triton AOT tuning cache** comparison.
 
-    state Running {
-        [*] --> Locked
-        state "Run, Reload, Validate, and export locked; Stop enabled" as Locked
-    }
-
-    state Results {
-        [*] --> EvidenceReady
-        state "Logs and available viewers enabled" as EvidenceReady
-    }
-```
-
-The visual state is intentional:
-
-- controls that could conflict with an active run are disabled;
-- `Stop` is enabled only during a run;
-- result buttons appear progressively as artifacts and viewer processes become
-  ready.
-
-## Validation at a Glance
-
-```mermaid
-flowchart LR
-    Form["Current form"] --> Checks["Validation checks"]
-    Checks --> Pass["Green · passed"]
-    Checks --> Warn["Yellow · review"]
-    Checks --> Fail["Red · blocked"]
-    Pass --> Ready["Ready to run"]
-    Warn --> Decision["User decision"]
-    Fail --> Fix["Return to the relevant panel"]
-    Decision --> Ready
-    Fix --> Form
-```
-
-The validation modal is both progress display and navigation aid:
-
-- green identifies completed checks;
-- yellow identifies optional or acknowledged risks;
-- red identifies the area that needs attention;
-- the final action reflects whether the backend considers the payload runnable.
-
-Perfetto port `9001` is optional and therefore appears as yellow when occupied.
-Structural and safety errors remain red.
-
-## Configuration Panels as an Accordion
-
-The Config workspace uses collapsible panels to reduce visual noise:
-
-- **Basic Config** identifies the model and image;
-- **Distributed Config** is a read-only future-facing area;
-- **Container Config** manages runtime resources;
-- **vLLM Deploy Config** is an open-ended argument editor;
-- **Profiler Config** is the fixed VAP profiler schema;
-- **Benchmark Config** is an open-ended workload argument editor.
-
-Only the active panel expands. The parameter meanings and examples are
-documented in the
-[User Guide configuration section](https://shan2l.github.io/VAP/user-guide/#5-configuring-a-model/);
-this page intentionally does not duplicate them.
-
-## Agent Workspace as a Guided Layer
+### 5. Contextual Agent & Docked Console
 
 ```mermaid
 flowchart TD
-    Unlock["Unlock or use server key"] --> Template["Choose a template or type a question"]
-    Template --> Conversation["Conversation and tool events"]
-    Conversation --> ReadTools["Read-only checks and analysis"]
-    Conversation --> Approval["Pending start or stop approval"]
-    Approval --> Decision{"Approve?"}
-    Decision -->|"Yes"| Execute["Backend executes typed tool"]
-    Decision -->|"No"| Cancel["Action discarded"]
+    Context["Live Page Context and Selected Run"] --> Composer["Unified Capsule Composer"]
+    Composer --> ReadOnly["Read-Only and Safe Tools"]
+    Composer --> Mutating["Mutating GPU Tools"]
+    Mutating --> Gate{"Explicit User Approval"}
+    Gate -->|"Approve"| Run["Execute on Target Host"]
+    Gate -->|"Cancel"| Discard["No State Changed"]
 ```
 
-The Agent workspace adds guided reasoning without replacing the Config
-workspace:
-
-- templates begin common profiling tasks;
-- tool events expose what the Agent inspected;
-- approval cards make side effects visible;
-- Clear Chat removes conversation state without changing config or artifacts;
-- the message area keeps analysis beside the runtime logs.
-
-See [Agent and Skills](https://shan2l.github.io/VAP/agent/) for tool inventory,
-Skill behavior, limitations, and safety boundaries.
-
-## Logs as a Diagnostic Funnel
-
-```mermaid
-flowchart TD
-    RunLog["Run Log"] --> Question{"Where did the issue occur?"}
-    Question -->|"Container or model startup"| DeployLog["vLLM Deploy Log"]
-    Question -->|"Requests or performance"| BenchLog["vLLM Benchmark Log"]
-    Question -->|"Workflow lifecycle"| RunLog
-    DeployLog --> CopyDownload["Copy or download evidence"]
-    BenchLog --> CopyDownload
-    RunLog --> CopyDownload
-```
-
-- Start with **Run Log** for lifecycle and the current status.
-- Open **vLLM Deploy Log** for image, model loading, memory, device, or server
-  startup failures.
-- Open **vLLM Benchmark Log** for request progress, throughput, latency, and
-  workload errors.
-
-Every log can be copied or downloaded without changing the active run.
-
-## Common User Paths
-
-### First profiling run
-
-`Config` → `Validate Config` → review colors → `Run` → watch `Run Log` →
-`TensorBoard` or `Perfetto`.
-
-### Diagnose a failed start
-
-`Run Log` → `vLLM Deploy Log` → correct the relevant Config panel → validate
-again.
-
-### Investigate performance
-
-`vLLM Benchmark Log` → `Download Trace` or `Perfetto` → Agent
-`Analyze latest trace`.
-
-### Ask for guided setup
-
-`Agent` → `New profiling run` → answer focused questions → inspect tool results
-→ approve only after reviewing the final plan.
-
-## Related Documentation
-
-- [Overview](https://shan2l.github.io/VAP/)
-- [User Guide](https://shan2l.github.io/VAP/user-guide/)
-- [Agent and Skills](https://shan2l.github.io/VAP/agent/)
-- [Deployment and Technical Report](https://shan2l.github.io/VAP/deployment/)
+- **Live Context Pill**: The Agent composer displays a glowing indicator (`Viewing · Recommendations · <run>`) showing the exact page state passed to typed backend tools.
+- **Docked Console**: Press `` Ctrl+` `` or click **Console** on the bottom bar of any page to inspect live logs, stop an active run (with two-click confirmation), or open **TensorBoard ↗** as soon as profiling artifacts are ready.
