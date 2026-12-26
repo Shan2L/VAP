@@ -1,4 +1,4 @@
-<svg viewBox="0 0 1200 360" width="100%" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+<svg width="1200" height="360" viewBox="0 0 1200 360" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
   <title id="title">VAP — Hardware-Grounded vLLM Parallel Selection &amp; Profiling Control Plane</title>
   <desc id="desc">Dark precision-instrument banner illustrating VAP's zero-install SSH hardware probing, 2D SLO Choice Map, hardware-limit waterfall, and multi-rank PyTorch trace attribution.</desc>
   <defs>

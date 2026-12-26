@@ -1,4 +1,4 @@
-<svg viewBox="0 0 1200 680" width="100%" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+<svg width="1200" height="680" viewBox="0 0 1200 680" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
   <title id="title">Annotated VAP Control Plane Workspace Architecture</title>
   <desc id="desc">Dark instrument overview of VAP's top navigation, Setup and 3D GPU topology, Batch Collections and SLO Choice Map, Trace Analysis workspace, Agent drawer, and docked live console.</desc>
   <defs>

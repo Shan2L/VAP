@@ -10,6 +10,7 @@ PAGES = {
     "agent.md": ROOT / "AGENT_GUIDE.md",
     "THIRD_PARTY_NOTICES.md": ROOT / "THIRD_PARTY_NOTICES.md",
     "assets/vap-banner.svg": ROOT / "assets/vap-banner.svg",
+    "assets/vap-architecture.svg": ROOT / "assets/vap-architecture.svg",
     "assets/ui-overview.svg": ROOT / "assets/ui-overview.svg",
 }
 

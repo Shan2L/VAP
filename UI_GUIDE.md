@@ -8,7 +8,9 @@ This guide maps every workspace in the VAP browser control plane—from connecti
 
 ## Control Plane Map
 
-![Annotated VAP Control Plane Workspace Architecture](assets/ui-overview.svg){ .vap-ui-overview }
+<p align="center">
+  <img src="assets/ui-overview.svg" alt="Annotated VAP Control Plane Workspace Architecture" width="100%" />
+</p>
 
 <div class="grid cards" markdown>
 
@@ -42,14 +44,13 @@ This guide maps every workspace in the VAP browser control plane—from connecti
 
 ## End-to-End Decision Loop
 
-```mermaid
-flowchart LR
-    Setup["1. Setup and Hardware Test"] --> Plan["2. Collection Layout Planner"]
-    Plan --> Map["3. 2D SLO Choice Map"]
-    Map --> Gap["4. Hardware-Limit Waterfall"]
-    Gap --> Trace["5. Multi-Rank Trace Studio"]
-    Trace -.->|"Next hypothesis"| Plan
-```
+| Stage | Workspace | Input | Output / Decision |
+| :--- | :--- | :--- | :--- |
+| **1. Hardware Baseline** | `Setup` (`/`) | Target SSH host & selected GPUs | Verified BF16/FP8 compute, VRAM/DRAM/disk speeds, and healthy PCIe/xGMI links |
+| **2. Parallel Sweep** | `Collections` (`batch.html`) | Valid `TP × PP × DP (+ EP)` layouts & loads | Rehearsed, autonomous two-pass runs (`profiler_off` timing + `seed + 1` rank traces) |
+| **3. SLO Selection** | `Recommendations` (`recommend.html`) | `TTFT` / `TPOT` limits & `P50 / P90 / P99` target | Highest-goodput configuration on the 2D Choice Map & Pareto frontier |
+| **4. Limit Attribution** | `Recommendations` (expanded row) | Target trace + pure-TP shape reference + hardware test | 4-part waterfall separating **Hardware Floor**, **Layout Cost**, and **Software Gap** |
+| **5. Kernel & RCCL Drill-Down** | `Trace Analysis` (`workspace.html`) | Single run or A/B pair | Per-layer stacks, collective wait/predecessor screening, Triton AOT cache diffs, and DAG simulation |
 
 ---
 
@@ -58,7 +59,7 @@ flowchart LR
 ### 1. Setup (`/` · `launch.html`)
 
 - **Machine & Devices Tab**: Enter any hostname, SSH alias, or `user@host` (or pick from discovered `~/.ssh/config` entries). Once connected, toggle between the interactive **3D Server View** (showing NUMA sockets, PCIe/xGMI lanes, VRAM capacity, and measured GB/s / BF16 TFLOPS) and the **Hardware Test Report** (3,000-round repeatability & 80% VRAM integrity check, FP32/BF16/FP16/FP8/INT8 peaks, and peer copy matrix).
-- **Experiment Parameters Tab**: Select discovered model weights, container image,parallelism (`TP`, `PP`, `DP`), benchmark request shape, and **Torch Profiler Capture Mode** (`Manual`, `Prefill`, `Decode`, `Mixed`, `Full`).
+- **Experiment Parameters Tab**: Select discovered model weights, container image, parallelism (`TP`, `PP`, `DP`), benchmark request shape, and **Torch Profiler Capture Mode** (`Manual`, `Prefill`, `Decode`, `Mixed`, `Full`).
 - **Action Hierarchy**: Primary **Validate & Run** starts a two-pass run; **Batch Experiments** opens a new Collection pre-seeded with your current setup; quiet utility actions (**Undo**, **All Options**, **Import**, **Export JSON**) stay unobtrusive until needed.
 
 ### 2. Collections & Parallel Planner (`batch.html`)
@@ -94,15 +95,11 @@ flowchart LR
 
 ### 5. Contextual Agent & Docked Console
 
-```mermaid
-flowchart TD
-    Context["Live Page Context and Selected Run"] --> Composer["Unified Capsule Composer"]
-    Composer --> ReadOnly["Read-Only and Safe Tools"]
-    Composer --> Mutating["Mutating GPU Tools"]
-    Mutating --> Gate{"Explicit User Approval"}
-    Gate -->|"Approve"| Run["Execute on Target Host"]
-    Gate -->|"Cancel"| Discard["No State Changed"]
-```
+| Safety Tier | Example Capabilities | Execution Policy |
+| :--- | :--- | :--- |
+| **Read-Only** | `get_machine`, `recommend_layout`, `explain_layout`, `run_perfetto_sql`, `investigate_kernel` | Executes immediately; never starts or mutates GPU workloads |
+| **Safe Draft / Check** | `change_config`, `validate_config`, `check_ports`, `check_resources` | Updates UI draft (with Undo) or runs bounded pre-flight checks |
+| **Approval-Required** | `start_run`, `stop_run`, `test_machine`, `run_experiments`, `control_collection` | Renders an approval card in the Agent drawer and waits for explicit user confirmation |
 
 - **Live Context Pill**: The Agent composer displays a glowing indicator (`Viewing · Recommendations · <run>`) showing the exact page state passed to typed backend tools.
 - **Docked Console**: Press `` Ctrl+` `` or click **Console** on the bottom bar of any page to inspect live logs, stop an active run (with two-click confirmation), or open **TensorBoard ↗** as soon as profiling artifacts are ready.

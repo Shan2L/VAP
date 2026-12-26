@@ -34,29 +34,9 @@ From a single Linux or Windows workstation, VAP connects to bare Linux GPU serve
 
 ## End-to-End Architecture
 
-```mermaid
-flowchart LR
-    subgraph Control["Controller (Linux or Windows)"]
-        UI["Web Workspaces and CLI"]
-        Planner["Collections and Layout Planner"]
-        Engine["Choice Map, Limit Gap, Trace SQLite"]
-        Agent["Approval-Gated VAP Agent"]
-    end
-
-    subgraph Target["Target ROCm GPU Host (SSH and Docker Only)"]
-        Probe["Hardware Probe Kit"]
-        Rehearse["Container CLI Option Rehearsal"]
-        Driver["Two-Pass Autonomous Driver"]
-    end
-
-    UI --> Planner
-    Planner -->|"Zero-GPU validation"| Rehearse
-    UI -->|"Standalone baseline"| Probe
-    Planner -->|"Resumable SSH session"| Driver
-    Probe --> Engine
-    Driver -->|"Bench JSON, Traces, Telemetry"| Engine
-    Engine <-->|"Typed read and explain tools"| Agent
-```
+<p align="center">
+  <img src="assets/vap-architecture.svg" alt="VAP End-to-End Control Plane Architecture" width="100%" />
+</p>
 
 ---
 

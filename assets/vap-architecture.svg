@@ -1,0 +1,114 @@
+<svg width="1200" height="390" viewBox="0 0 1200 390" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">VAP End-to-End Control Plane Architecture</title>
+  <desc id="desc">Architecture diagram showing the VAP Controller on Linux or Windows driving bare ROCm GPU hosts over SSH and Docker for hardware baseline probing, CLI option rehearsal, autonomous two-pass execution, 2D SLO Choice Map ranking, and multi-rank trace attribution.</desc>
+  <defs>
+    <linearGradient id="archBg" x1="0" y1="0" x2="1200" y2="390" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#09111E"/>
+      <stop offset="1" stop-color="#060A12"/>
+    </linearGradient>
+    <linearGradient id="zoneLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#0F1B2E"/>
+      <stop offset="1" stop-color="#0A1220"/>
+    </linearGradient>
+    <linearGradient id="zoneRight" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#0E222B"/>
+      <stop offset="1" stop-color="#09141E"/>
+    </linearGradient>
+    <marker id="arrowMint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5" stroke="#6BE1C8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5" stroke="#7EA6FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="1198" height="388" rx="18" fill="url(#archBg)" stroke="#94BCE8" stroke-opacity="0.2" stroke-width="1.5"/>
+
+  <!-- Left Subgraph: Controller -->
+  <g transform="translate(24 24)">
+    <rect width="636" height="342" rx="14" fill="url(#zoneLeft)" stroke="#89C4FF" stroke-opacity="0.22"/>
+    <rect x="18" y="14" width="290" height="24" rx="6" fill="#13243C"/>
+    <text x="30" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#9CC4FF">CONTROLLER · LINUX OR WINDOWS</text>
+
+    <!-- Web Workspaces & CLI -->
+    <rect x="22" y="56" width="268" height="72" rx="10" fill="#0A1322" stroke="#94BCE8" stroke-opacity="0.22"/>
+    <text x="38" y="81" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#F0F6FF">Web Workspaces &amp; CLI</text>
+    <text x="38" y="101" font-family="ui-monospace, monospace" font-size="10.5" fill="#8EA6C4">Setup · Collections · Recommendations</text>
+    <text x="38" y="117" font-family="ui-monospace, monospace" font-size="10.5" fill="#8EA6C4">Trace Studio · vap start/run/probe</text>
+
+    <!-- Batch Collections & Layout Planner -->
+    <rect x="22" y="150" width="268" height="76" rx="10" fill="#0A1322" stroke="#6BE1C8" stroke-opacity="0.35"/>
+    <text x="38" y="175" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#A8F9E6">Collections &amp; Layout Planner</text>
+    <text x="38" y="195" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">Valid TP × PP × DP (+ EP) enumeration</text>
+    <text x="38" y="211" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">Head / KV-head / Expert &amp; VRAM checks</text>
+
+    <!-- Analysis & Attribution Engine -->
+    <rect x="336" y="56" width="280" height="170" rx="10" fill="#08101C" stroke="#89C4FF" stroke-opacity="0.28"/>
+    <text x="354" y="81" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#F0F6FF">Analysis &amp; Attribution Engine</text>
+    <g transform="translate(354 96)" font-family="ui-monospace, monospace" font-size="10.5" fill="#BDCEE6">
+      <rect x="0" y="0" width="244" height="26" rx="5" fill="#102932" stroke="#6BE1C8" stroke-opacity="0.3"/>
+      <text x="10" y="17" fill="#A6F9E5">• 2D SLO Choice Map &amp; Goodput</text>
+      <rect x="0" y="33" width="244" height="26" rx="5" fill="#111E33"/>
+      <text x="10" y="50">• Hardware-Limit Gap Waterfall</text>
+      <rect x="0" y="66" width="244" height="26" rx="5" fill="#111E33"/>
+      <text x="10" y="83">• Multi-Rank Trace &amp; RCCL Naming</text>
+      <rect x="0" y="99" width="244" height="24" rx="5" fill="#111E33"/>
+      <text x="10" y="115">• Critical Path &amp; SQLite Index</text>
+    </g>
+
+    <!-- Approval-Gated VAP Agent -->
+    <rect x="22" y="252" width="594" height="72" rx="10" fill="#0B1627" stroke="#6BE1C8" stroke-opacity="0.28"/>
+    <text x="38" y="278" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#F0F6FF">Approval-Gated VAP Agent</text>
+    <rect x="228" y="263" width="118" height="20" rx="10" fill="#11322C"/>
+    <text x="287" y="277" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#7CE8B2">Human-in-the-Loop</text>
+    <text x="38" y="301" font-family="ui-monospace, monospace" font-size="9.8" fill="#9CB0CA">Live page context · recommend_layout · explain_layout · Perfetto SQL · Explicit approval for GPU runs</text>
+
+    <!-- Internal Controller Arrows -->
+    <path d="M156 128V147" stroke="#7EA6FF" stroke-width="1.6" marker-end="url(#arrowBlue)"/>
+    <path d="M290 92H332" stroke="#7EA6FF" stroke-width="1.6" marker-end="url(#arrowBlue)"/>
+    <path d="M476 226V249" stroke="#6BE1C8" stroke-width="1.6" marker-start="url(#arrowMint)" marker-end="url(#arrowMint)"/>
+  </g>
+
+  <!-- SSH + Docker Boundary Badge -->
+  <g transform="translate(668 38)">
+    <rect x="0" y="0" width="92" height="50" rx="10" fill="#0D242C" stroke="#6BE1C8" stroke-opacity="0.45"/>
+    <text x="46" y="22" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#A8F9E6">SSH</text>
+    <text x="46" y="38" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#9CB0CA">Zero-Agent</text>
+  </g>
+
+  <!-- Right Subgraph: Target ROCm GPU Host -->
+  <g transform="translate(768 24)">
+    <rect width="408" height="342" rx="14" fill="url(#zoneRight)" stroke="#6BE1C8" stroke-opacity="0.28"/>
+    <rect x="18" y="14" width="328" height="24" rx="6" fill="#102E36"/>
+    <text x="30" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#9EF7E2">TARGET ROCm GPU HOST · SSH + DOCKER ONLY</text>
+
+    <!-- 1. Hardware Probe Kit -->
+    <rect x="22" y="56" width="364" height="74" rx="10" fill="#08131E" stroke="#94BCE8" stroke-opacity="0.22"/>
+    <text x="38" y="80" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#EEF4FF">1. Standalone Hardware Probe Kit</text>
+    <text x="38" y="100" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">HIP/C microbenchmarks · BF16/FP8 TFLOPS · VRAM</text>
+    <text x="38" y="116" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">NUMA DRAM · PCIe/xGMI P2P copy · 3,000x check</text>
+
+    <!-- 2. Container CLI Option Rehearsal -->
+    <rect x="22" y="144" width="364" height="68" rx="10" fill="#08131E" stroke="#94BCE8" stroke-opacity="0.22"/>
+    <text x="38" y="168" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#EEF4FF">2. Container CLI Option Rehearsal</text>
+    <text x="38" y="188" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">Reads real vLLM flags from target image</text>
+    <text x="38" y="203" font-family="ui-monospace, monospace" font-size="10.5" fill="#6BE1C8">Dry-runs every batch row with zero GPUs</text>
+
+    <!-- 3. Autonomous Two-Pass Container Driver -->
+    <rect x="22" y="226" width="364" height="96" rx="10" fill="#08131E" stroke="#6BE1C8" stroke-opacity="0.42"/>
+    <text x="38" y="250" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#A8F9E6">3. Autonomous Two-Pass Driver</text>
+    <text x="38" y="270" font-family="ui-monospace, monospace" font-size="10.5" fill="#D4E4FA">• Warmup → Pass 1 Timed Bench (Profiler OFF)</text>
+    <text x="38" y="287" font-family="ui-monospace, monospace" font-size="10.5" fill="#D4E4FA">• Pass 2 Torch Profiler (Seed + 1) → Rank Flush</text>
+    <text x="38" y="304" font-family="ui-monospace, monospace" font-size="10.5" fill="#9CB0CA">• CPU-Only Triton AOT Cache Scan + Telemetry</text>
+  </g>
+
+  <!-- Cross-Boundary Data & Control Connectors -->
+  <!-- Hardware Probe <-> Engine -->
+  <path d="M642 116H786" stroke="#7EA6FF" stroke-width="1.7" stroke-dasharray="4 3" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+  <!-- Planner -> Option Rehearsal (routed cleanly through horizontal channel y=263) -->
+  <path d="M180 250V263H702V202H786" stroke="#7EA6FF" stroke-width="1.6" stroke-opacity="0.85" marker-end="url(#arrowBlue)"/>
+  <!-- Agent / Planner -> Two-Pass Driver -> Engine -->
+  <path d="M660 306H786" stroke="#6BE1C8" stroke-width="1.8" marker-end="url(#arrowMint)"/>
+  <path d="M786 274H734V162H642" stroke="#6BE1C8" stroke-width="1.8" marker-end="url(#arrowMint)"/>
+</svg>

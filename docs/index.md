@@ -49,15 +49,7 @@ VAP is designed for engineers who need evidence from real vLLM workloads rather
 than a one-off service launch. It coordinates the full profiling lifecycle while
 keeping configuration, logs, and trace artifacts together.
 
-```mermaid
-flowchart LR
-    Control["Controller (Linux or Windows)"] -->|"SSH and Docker"| Probe["Hardware Baseline Probe"]
-    Control -->|"Zero-GPU Rehearsal"| Plan["Collection Layout Planner"]
-    Plan --> Driver["Two-Pass Container Driver"]
-    Probe --> Recommend["2D SLO Choice Map and Limit Gap"]
-    Driver --> Recommend
-    Driver --> Studio["Multi-Rank Trace Studio"]
-```
+![VAP End-to-End Control Plane Architecture](assets/vap-architecture.svg){ .vap-ui-overview }
 
 ## Why VAP Exists
 
